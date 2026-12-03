@@ -25,6 +25,10 @@ def sample_stones_from_faces(
     spacing=0.15,
     min_boundary_score=0.18,
 ):
+    if len(face_indices) == 0:
+        print("No design faces left; no stones placed.")
+        return []
+
     centers = mesh.triangles_center[face_indices]
     normals = mesh.face_normals[face_indices]
 
