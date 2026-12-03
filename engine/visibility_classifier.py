@@ -59,24 +59,52 @@ def visible_faces_from_direction(mesh, direction,samples_u=25, samples_v=25):
     return list(set(int(i) for i in index_tri))
 
 
-def visible_faces_from_camera(mesh, samples_u=25, samples_v=25):
+def visible_faces_per_face(mesh, direction, normal_threshold=0.2):
+    """
+    Every face that faces `direction` and is not hidden behind other geometry.
+
+    Tests each candidate face individually (ray from its centre towards the
+    viewer), so the full front surface is found regardless of mesh density.
+    """
+    direction = np.array(direction, dtype=float)
+    direction /= np.linalg.norm(direction)
+
+    facing = np.nonzero(mesh.face_normals @ direction > normal_threshold)[0]
+    if len(facing) == 0:
+        return []
+
+    eps = 1e-3 * float(np.linalg.norm(mesh.extents))
+    origins = mesh.triangles_center[facing] + direction * eps
+    dirs = np.tile(direction, (len(facing), 1))
+
+    occluded = mesh.ray.intersects_any(ray_origins=origins, ray_directions=dirs)
+
+    return [int(f) for f in facing[~occluded]]
+
+
+def visible_faces_from_camera(mesh, direction=None, normal_threshold=0.2):
+    """
+    Front (facial) surface of the model.
+
+    direction: optional viewing direction (pointing from the teeth towards the
+    viewer). If omitted, both sides of the thinnest PCA axis are tried and the
+    side with the larger visible area wins. GUESS: on a full arch the thinnest
+    axis may be vertical rather than front/back; pass `direction` explicitly then.
+    """
+    if direction is not None:
+        faces = visible_faces_per_face(mesh, direction, normal_threshold)
+        print(f"Visible faces: {len(faces)}")
+        return faces
+
     axis = estimate_visibility_axis(mesh)
+    faces_a = visible_faces_per_face(mesh, axis, normal_threshold)
+    faces_b = visible_faces_per_face(mesh, -axis, normal_threshold)
 
-    faces_a = visible_faces_from_direction(
-        mesh,
-        axis,
-        samples_u=samples_u,
-        samples_v=samples_v,
-    )
+    area = mesh.area_faces
+    area_a = float(area[faces_a].sum()) if faces_a else 0.0
+    area_b = float(area[faces_b].sum()) if faces_b else 0.0
 
-    faces_b = visible_faces_from_direction(
-        mesh,
-        -axis,
-        samples_u=samples_u,
-        samples_v=samples_v,
-    )
+    print(f"Visibility side A faces: {len(faces_a)} ({area_a:.1f} mm2)")
+    print(f"Visibility side B faces: {len(faces_b)} ({area_b:.1f} mm2)")
 
-    print(f"Visibility side A faces: {len(faces_a)}")
-    print(f"Visibility side B faces: {len(faces_b)}")
-
-    return faces_a if len(faces_a) >= len(faces_b) else faces_b
+    return faces_a if area_a >= area_b else faces_b
