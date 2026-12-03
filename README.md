@@ -1,1 +1,35 @@
 # GrillzCad
+
+Python tools that turn a teeth scan into a grill with set diamonds.
+
+## Diamond setting engine (v1)
+
+```
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python run_setting.py teeth.stl --trim-axis 0,0,1 --trim-height 3
+```
+
+Input: a watertight teeth / stone-model STL in millimetres.
+
+Steps (`engine/setting_engine.py`):
+
+1. **Grill body**: outer surface `--thickness` mm off the teeth (distance field), minus the teeth, optionally trimmed at the gum line by a plane (`--trim-axis`, `--trim-height`).
+2. **Front surface**: faces seen from the front direction (auto, or `--view x,y,z`).
+3. **Layout**: stones packed in hex rows that follow the surface, `--gap` mm between girdles and `--edge-margin` mm from the edge.
+4. **Stones**: round brilliant (table 57 %, crown 16.2 %, pavilion 43.1 %), girdle `--girdle-depth` below the surface (default 0.15 × diameter, table about flush).
+5. **Setting**: `--style pave` adds shared prongs (one per pocket between three stones, extras on edge stones), `--style bezel` adds a bezel around each stone.
+6. **Seats**: bore + pavilion cone + cleaning hole cut into the metal for every stone. Stones whose culet would hit the tooth are dropped.
+
+Output folder:
+
+| File | What |
+| --- | --- |
+| `grill_set.stl` | castable grill with seats and prongs/bezels |
+| `stones.stl` | stones in place (render / check only) |
+| `stone_layout.json` | stone and prong positions, normals, sizes |
+| `report.json` | counts, approx carat, metal volume and weight (10k/14k/18k/925) |
+| `preview.html` | 3D preview, open in a browser |
+
+Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tests`
+
+The older pipeline (`run_project.py`, `engine/grill_engine.py`) is unchanged.
