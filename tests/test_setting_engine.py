@@ -79,3 +79,15 @@ def test_export(pave, tmp_path):
         assert (tmp_path / name).exists()
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["watertight"]
+
+
+def test_open_scan_surface(teeth):
+    """Intraoral scans are open surfaces (no back); the grill must still close."""
+    keep = np.flatnonzero(teeth.face_normals[:, 1] > -0.2)
+    scan = teeth.submesh([keep], append=True)
+    assert not scan.is_watertight
+    params = SettingParams(view_direction=[0, 1, 0], trim_axis=[0, 0, 1], crown_height=7.0,
+                           front_depth=3.0, voxel_pitch=0.12)
+    result = run_setting(scan, params)
+    assert result.grill.is_watertight
+    assert result.report["stone_count"] > 10

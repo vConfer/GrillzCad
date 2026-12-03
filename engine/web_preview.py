@@ -41,9 +41,9 @@ const canvas=document.getElementById('c');
 const r=new THREE.WebGLRenderer({canvas,antialias:true});r.setPixelRatio(devicePixelRatio);
 r.toneMapping=THREE.ACESFilmicToneMapping;
 const scene=new THREE.Scene();scene.background=new THREE.Color(getComputedStyle(document.body).backgroundColor);
-scene.add(new THREE.HemisphereLight(0xfff6e0,0x2a2016,1.6));
+scene.add(new THREE.HemisphereLight(0xfff6e0,0x2a2016,2.2));
 const cam=new THREE.PerspectiveCamera(35,1,0.1,1000);
-const key=new THREE.DirectionalLight(0xffffff,2.2);cam.add(key);key.position.set(0.5,1,0.3);scene.add(cam);
+const key=new THREE.DirectionalLight(0xffffff,2.8);cam.add(key);key.position.set(0.5,1,0.3);scene.add(cam);
 const ctl=new OrbitControls(cam,canvas);ctl.enableDamping=true;
 const gold=new THREE.MeshStandardMaterial({color:0xd9a93a,metalness:0.55,roughness:0.3});
 const ice=new THREE.MeshPhysicalMaterial({color:0xf4f8ff,metalness:0.1,roughness:0.05,clearcoat:1,flatShading:true,specularIntensity:1});
@@ -56,7 +56,8 @@ new GLTFLoader().parse(bytes.buffer,'',g=>{
   scene.add(root);
   const box=new THREE.Box3().setFromObject(root),c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3()).length();
   const v=new THREE.Vector3(...REPORT.view_direction).normalize();
-  cam.position.copy(c).addScaledVector(v,sz*1.2);cam.up.set(0,0,1);ctl.target.copy(c);ctl.update();
+  let up=new THREE.Vector3(...((REPORT.params&&REPORT.params.trim_axis)||[0,0,1])).normalize();if(Math.abs(up.dot(v))>0.9)up=Math.abs(v.y)<0.9?new THREE.Vector3(0,1,0):new THREE.Vector3(1,0,0);
+  cam.position.copy(c).addScaledVector(v,sz*1.2);cam.up.copy(up);ctl.target.copy(c);ctl.update();
 });
 function resize(){const w=innerWidth,h=innerHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
 addEventListener('resize',resize);resize();

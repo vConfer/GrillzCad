@@ -9,7 +9,15 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run_setting.py teeth.stl --trim-axis 0,0,1 --trim-height 3
 ```
 
-Input: a watertight teeth / stone-model STL in millimetres.
+Input: a teeth STL in millimetres, either a closed stone model or an open intraoral scan (teeth + gums, normals pointing out of the teeth). For an open scan the grill is built on the air side of the surface with a `--fit-gap` clearance.
+
+Example on a full-arch intraoral scan (front 12 mm of the arch, top 9 mm of the crowns):
+
+```
+.venv/bin/python run_setting.py scan.stl --view 0,0,1 --trim-axis 0,1,0 --crown-height 9 --front-depth 12
+```
+
+`--view` points from the teeth towards the viewer; `--trim-axis` points from the gums to the biting edge.
 
 Steps (`engine/setting_engine.py`):
 

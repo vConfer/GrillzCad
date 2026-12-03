@@ -53,28 +53,126 @@ def offset_surface(mesh: trimesh.Trimesh, thickness=1.0, pitch=0.1, smooth_itera
     return outer
 
 
+def crop_mesh(mesh, plane_normal, plane_value):
+    """Keep the part of `mesh` where dot(p, plane_normal) >= plane_value (works on open scans)."""
+    n = np.asarray(plane_normal, dtype=float)
+    n /= np.linalg.norm(n)
+    keep = (mesh.vertices[mesh.faces] @ n).max(axis=1) >= plane_value
+    out = mesh.submesh([np.flatnonzero(keep)], append=True)
+    out.remove_unreferenced_vertices()
+    return out
+
+
+def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.1):
+    """
+    Grill body for an OPEN scan surface (intraoral scan: teeth + gums, no back).
+
+    Builds a signed distance to the scan from its face normals (positive on the
+    air side) and keeps the band fit_gap <= d <= fit_gap + thickness as a solid.
+    The scan's normals must point out of the teeth, which is how scanners export.
+    """
+    from skimage.measure import marching_cubes
+
+    pad = thickness + fit_gap + 6 * pitch
+    lo = scan.bounds[0] - pad
+    hi = scan.bounds[1] + pad
+    shape = np.ceil((hi - lo) / pitch).astype(int) + 1
+
+    # dense surface samples carry position + normal into the grid
+    count = int(scan.area / (pitch * pitch) * 4) + 1000
+    pts, fid = trimesh.sample.sample_surface(scan, count)
+    nrm = scan.face_normals[fid]
+    idx = np.floor((pts - lo) / pitch).astype(int)
+    flat = np.ravel_multi_index(idx.T, shape)
+    order = np.argsort(flat)
+    flat, pts, nrm = flat[order], pts[order], nrm[order]
+    uniq, start_idx, counts = np.unique(flat, return_index=True, return_counts=True)
+    surf_pt = np.add.reduceat(pts, start_idx) / counts[:, None]
+    surf_n = np.add.reduceat(nrm, start_idx)
+    surf_n /= np.maximum(np.linalg.norm(surf_n, axis=1, keepdims=True), 1e-9)
+
+    occ = np.zeros(shape, dtype=bool)
+    occ.flat[uniq] = True
+    # map voxel -> row in surf arrays
+    lookup = np.full(occ.size, -1, dtype=np.int64)
+    lookup[uniq] = np.arange(len(uniq))
+
+    dist, inds = ndimage.distance_transform_edt(~occ, return_indices=True)
+    nearest_flat = np.ravel_multi_index(inds.reshape(3, -1), shape)
+    del inds
+    row = lookup[nearest_flat]
+    grid = np.indices(shape).reshape(3, -1).T * pitch + lo
+    to_p = grid - surf_pt[row]
+    signed = np.einsum("ij,ij->i", to_p, surf_n[row])
+    # exact-ish distance with sign from the nearest surface normal
+    udist = np.linalg.norm(to_p, axis=1).reshape(shape)
+    sdist = np.sign(signed).reshape(shape) * udist
+    del grid, to_p, signed
+
+    # Smooth for a clean surface, but never let smoothing across a sign flip
+    # (far from the scan, or past its open edges) invent material.
+    sdist = ndimage.gaussian_filter(sdist, sigma=0.8)
+    field = np.maximum(fit_gap - sdist, sdist - (fit_gap + thickness))
+    field = np.maximum(field, udist - (fit_gap + thickness + 2 * pitch))
+    verts, faces, _, _ = marching_cubes(field, level=0.0, spacing=(pitch,) * 3, allow_degenerate=False)
+    shell = trimesh.Trimesh(vertices=verts + lo, faces=faces, process=True)
+    trimesh.smoothing.filter_taubin(shell, iterations=8)
+    parts = shell.split(only_watertight=True)
+    if not len(parts):
+        raise ValueError("Could not build a closed grill from the scan; try a smaller voxel pitch")
+    shell = max(parts, key=lambda q: q.volume)
+    shell.fix_normals()
+    return shell
+
+
 def make_grill_solid(
     teeth: trimesh.Trimesh,
     thickness=1.0,
     pitch=0.1,
     trim_axis=None,
     trim_height=None,
+    crown_height=None,
+    view=None,
+    front_depth=None,
+    fit_gap=0.05,
 ):
     """
-    teeth: watertight tooth / stone-model mesh (mm).
-    trim_axis, trim_height: keep only material where
-        dot(p, trim_axis) >= dot(min_point, trim_axis) + trim_height,
-    i.e. cut the grill off `trim_height` mm above the lowest point along the
-    axis. GUESS: real scans need a proper gum-line curve; a plane is v1.
-    Returns (grill_mesh, outer_surface_mesh).
+    teeth: teeth / stone-model mesh (mm). Watertight models are offset and
+        the teeth subtracted exactly; open scans use band_solid_open.
+    trim_axis: unit-ish vector pointing from the gums to the biting edge.
+    trim_height: keep material >= this many mm above the lowest point along
+        trim_axis (gum-line cut as a plane, GUESS: a real gum line is a curve).
+    crown_height: alternative to trim_height, measured down from the most
+        incisal point: keep the top `crown_height` mm of the teeth.
+    view, front_depth: keep only the front of the arch, `front_depth` mm back
+        from the front-most point along `view` (e.g. just the 6 front teeth).
+    Returns (grill_mesh, outer_surface_mesh_or_None).
     """
-    outer = offset_surface(teeth, thickness=thickness, pitch=pitch)
-    grill = to_manifold(outer) - to_manifold(teeth)
+    planes = []
+    if trim_axis is not None and (trim_height is not None or crown_height is not None):
+        a = np.asarray(trim_axis, dtype=float)
+        a /= np.linalg.norm(a)
+        along = teeth.vertices @ a
+        cut = along.min() + trim_height if trim_height is not None else along.max() - crown_height
+        planes.append((a, float(cut)))
+    if view is not None and front_depth is not None:
+        v = np.asarray(view, dtype=float)
+        v /= np.linalg.norm(v)
+        planes.append((v, float((teeth.vertices @ v).max() - front_depth)))
 
-    if trim_axis is not None and trim_height is not None:
-        axis = np.asarray(trim_axis, dtype=float)
-        axis /= np.linalg.norm(axis)
-        base = float((teeth.vertices @ axis).min())
-        grill = grill.trim_by_plane(axis.tolist(), base + trim_height)
+    if teeth.is_watertight:
+        outer = offset_surface(teeth, thickness=thickness, pitch=pitch)
+        grill = to_manifold(outer) - to_manifold(teeth)
+    else:
+        # crop the scan first (with a margin) so the voxel grid stays small
+        region = teeth
+        margin = thickness + 1.0
+        for n, value in planes:
+            region = crop_mesh(region, n, value - margin)
+        outer = None
+        grill = to_manifold(band_solid_open(region, thickness, fit_gap, pitch))
+
+    for n, value in planes:
+        grill = grill.trim_by_plane(n.tolist(), value)
 
     return to_trimesh(grill), outer

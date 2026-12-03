@@ -37,6 +37,9 @@ class SettingParams:
     view_direction: list | None = None   # towards the viewer; auto if None
     trim_axis: list | None = None        # gum-line trim plane normal
     trim_height: float | None = None     # mm above lowest point along trim_axis
+    crown_height: float | None = None    # or: keep top N mm along trim_axis
+    front_depth: float | None = None     # keep N mm back from the front (needs view_direction)
+    fit_gap: float = 0.05                # mm between tooth and grill (open scans)
     voxel_pitch: float = 0.1
     min_culet_clearance: float = 0.05    # mm of metal/air kept above the tooth
 
@@ -58,7 +61,8 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
 
     grill, _outer = make_grill_solid(
         teeth, thickness=p.thickness, pitch=p.voxel_pitch,
-        trim_axis=p.trim_axis, trim_height=p.trim_height,
+        trim_axis=p.trim_axis, trim_height=p.trim_height, crown_height=p.crown_height,
+        view=p.view_direction, front_depth=p.front_depth, fit_gap=p.fit_gap,
     )
 
     pitch = stone.diameter + p.gap
@@ -72,7 +76,7 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
     # trim face can never hold stones.
     axis = estimate_visibility_axis(teeth)
     exclude = None
-    if p.trim_axis is not None and p.trim_height is not None:
+    if p.trim_axis is not None and (p.trim_height is not None or p.crown_height is not None):
         t = np.asarray(p.trim_axis, dtype=float)
         t /= np.linalg.norm(t)
         flat = axis - t * (axis @ t)
@@ -92,10 +96,11 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
         culets = np.array([
             np.array(s["girdle_center"]) + np.array(s["normal"]) * stone.culet_z for s in stones
         ])
-        _, dist, _ = teeth.nearest.on_surface(culets)
-        inside = teeth.contains(culets)
-        for s, d, ins in zip(stones, dist, inside):
-            if ins or d < p.min_culet_clearance:
+        closest, _, tri = teeth.nearest.on_surface(culets)
+        # signed distance from the tooth surface (negative = inside the tooth)
+        signed = np.einsum("ij,ij->i", culets - closest, teeth.face_normals[tri])
+        for s, d in zip(stones, signed):
+            if d < p.min_culet_clearance:
                 dropped += 1
             else:
                 kept.append(s)

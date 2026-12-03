@@ -24,6 +24,9 @@ def main():
     ap.add_argument("--view", type=vec, default=None, help="front direction x,y,z (towards viewer)")
     ap.add_argument("--trim-axis", type=vec, default=None, help="gum trim plane normal x,y,z")
     ap.add_argument("--trim-height", type=float, default=None, help="mm above lowest point along trim axis")
+    ap.add_argument("--crown-height", type=float, default=None, help="keep top N mm along trim axis")
+    ap.add_argument("--front-depth", type=float, default=None, help="keep N mm back from the front (needs --view)")
+    ap.add_argument("--fit-gap", type=float, default=0.05, help="mm gap between tooth and grill (open scans)")
     ap.add_argument("--voxel", type=float, default=0.1, help="grill surface resolution in mm")
     a = ap.parse_args()
 
@@ -31,11 +34,14 @@ def main():
         style=a.style, stone_diameter=a.stone_diameter, gap=a.gap, edge_margin=a.edge_margin,
         thickness=a.thickness, girdle_depth=a.girdle_depth, prong_diameter=a.prong_diameter,
         prong_height=a.prong_height, view_direction=a.view, trim_axis=a.trim_axis,
-        trim_height=a.trim_height, voxel_pitch=a.voxel,
+        trim_height=a.trim_height, crown_height=a.crown_height, front_depth=a.front_depth,
+        fit_gap=a.fit_gap, voxel_pitch=a.voxel,
     )
     teeth = clean_mesh(load_mesh(a.input_stl))
     if not teeth.is_watertight:
-        print("Warning: teeth mesh is not watertight; the grill may fail to build.")
+        parts = teeth.split(only_watertight=False)
+        teeth = max(parts, key=lambda m: len(m.faces))  # drop scan debris
+        print("Open scan surface: building the grill on the air side of the scan.")
     result = run_setting(teeth, params)
     out = export_result(result, a.output)
     r = result.report
