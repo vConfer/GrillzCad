@@ -135,6 +135,7 @@ def make_grill_solid(
     view=None,
     front_depth=None,
     fit_gap=0.05,
+    region_faces=None,
 ):
     """
     teeth: teeth / stone-model mesh (mm). Watertight models are offset and
@@ -146,8 +147,16 @@ def make_grill_solid(
         incisal point: keep the top `crown_height` mm of the teeth.
     view, front_depth: keep only the front of the arch, `front_depth` mm back
         from the front-most point along `view` (e.g. just the 6 front teeth).
+    region_faces: optional boolean face mask (e.g. the crowns of the chosen
+        teeth from gum_line.segment_front_teeth); the grill is built over
+        exactly that part of the scan and follows its border (the gum line).
     Returns (grill_mesh, outer_surface_mesh_or_None).
     """
+    if region_faces is not None:
+        region = teeth.submesh([np.flatnonzero(region_faces)], append=True)
+        grill = to_manifold(band_solid_open(region, thickness, fit_gap, pitch))
+        return to_trimesh(grill), None
+
     planes = []
     if trim_axis is not None and (trim_height is not None or crown_height is not None):
         a = np.asarray(trim_axis, dtype=float)

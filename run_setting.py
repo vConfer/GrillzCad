@@ -27,6 +27,9 @@ def main():
     ap.add_argument("--crown-height", type=float, default=None, help="keep top N mm along trim axis")
     ap.add_argument("--front-depth", type=float, default=None, help="keep N mm back from the front (needs --view)")
     ap.add_argument("--fit-gap", type=float, default=0.05, help="mm gap between tooth and grill (open scans)")
+    ap.add_argument("--teeth", type=int, default=None,
+                    help="cover the front N teeth, following the gum line (open scans; needs --view and --trim-axis)")
+    ap.add_argument("--gum-margin", type=float, default=0.8, help="mm the grill stops short of the gum line")
     ap.add_argument("--voxel", type=float, default=0.1, help="grill surface resolution in mm")
     a = ap.parse_args()
 
@@ -35,7 +38,7 @@ def main():
         thickness=a.thickness, girdle_depth=a.girdle_depth, prong_diameter=a.prong_diameter,
         prong_height=a.prong_height, view_direction=a.view, trim_axis=a.trim_axis,
         trim_height=a.trim_height, crown_height=a.crown_height, front_depth=a.front_depth,
-        fit_gap=a.fit_gap, voxel_pitch=a.voxel,
+        fit_gap=a.fit_gap, voxel_pitch=a.voxel, teeth_count=a.teeth, gum_margin=a.gum_margin,
     )
     teeth = clean_mesh(load_mesh(a.input_stl))
     if not teeth.is_watertight:

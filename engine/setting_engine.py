@@ -40,6 +40,9 @@ class SettingParams:
     crown_height: float | None = None    # or: keep top N mm along trim_axis
     front_depth: float | None = None     # keep N mm back from the front (needs view_direction)
     fit_gap: float = 0.05                # mm between tooth and grill (open scans)
+    teeth_count: int | None = None       # cover the front N teeth, following the gum line
+    gum_margin: float = 0.8              # mm the grill stops short of the gum line (its rounded edge
+                                         # then ends about at the gum line). GUESS
     voxel_pitch: float = 0.1
     min_culet_clearance: float = 0.05    # mm of metal/air kept above the tooth
 
@@ -59,10 +62,22 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
     girdle_depth = p.girdle_depth if p.girdle_depth is not None else 0.15 * stone.diameter
     prong_r = (p.prong_diameter or max(0.3, 0.35 * stone.diameter)) / 2
 
+    region_faces = None
+    teeth_info = None
+    if p.teeth_count:
+        if p.view_direction is None or p.trim_axis is None:
+            raise ValueError("teeth_count needs view_direction and trim_axis (gums -> biting edge)")
+        from engine.gum_line import segment_front_teeth, erode_faces
+        mask, _labels, teeth_info = segment_front_teeth(
+            teeth, p.view_direction, p.trim_axis, n_teeth=p.teeth_count
+        )
+        region_faces = erode_faces(teeth, mask, p.gum_margin)
+
     grill, _outer = make_grill_solid(
         teeth, thickness=p.thickness, pitch=p.voxel_pitch,
         trim_axis=p.trim_axis, trim_height=p.trim_height, crown_height=p.crown_height,
         view=p.view_direction, front_depth=p.front_depth, fit_gap=p.fit_gap,
+        region_faces=region_faces,
     )
 
     pitch = stone.diameter + p.gap
@@ -154,6 +169,8 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
         "metal_weight_g": {k: round(volume_cm3 * v, 2) for k, v in METAL_DENSITY.items()},
         "watertight": bool(grill_set.is_watertight),
     }
+    if teeth_info is not None:
+        report["teeth_intervals_mm"] = teeth_info["teeth_intervals_mm"]
     return SettingResult(grill_set, stones_mesh, stones, prong_pts, report)
 
 

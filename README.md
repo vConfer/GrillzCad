@@ -19,6 +19,14 @@ Example on a full-arch intraoral scan (front 12 mm of the arch, top 9 mm of the 
 
 `--view` points from the teeth towards the viewer; `--trim-axis` points from the gums to the biting edge.
 
+To cover a number of front teeth and follow the gum line (open scans), use `--teeth`:
+
+```
+.venv/bin/python run_setting.py scan.stl --view 0,0,1 --trim-axis 0,1,0 --teeth 6
+```
+
+`engine/gum_line.py` unrolls the front of the arch (facial and lingual sides) into images of surface concavity, finds the gaps between teeth from dips in biting-edge height, and splits teeth from gum with a marker watershed along the gum-line valley. The grill covers the chosen crowns front and back and stops `--gum-margin` mm short of the gum line, so its rounded edge ends about at the gum line.
+
 Steps (`engine/setting_engine.py`):
 
 1. **Grill body**: outer surface `--thickness` mm off the teeth (distance field), minus the teeth, optionally trimmed at the gum line by a plane (`--trim-axis`, `--trim-height`).
