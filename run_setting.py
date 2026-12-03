@@ -29,7 +29,9 @@ def main():
     ap.add_argument("--fit-gap", type=float, default=0.05, help="mm gap between tooth and grill (open scans)")
     ap.add_argument("--teeth", type=int, default=None,
                     help="cover the front N teeth, following the gum line (open scans; needs --view and --trim-axis)")
-    ap.add_argument("--gum-margin", type=float, default=0.8, help="mm the grill stops short of the gum line")
+    ap.add_argument("--gum-margin", type=float, default=1.6, help="mm the grill stops short of the gum line")
+    ap.add_argument("--front-gap", action="store_true",
+                    help="real gap between the 2 front teeth: keep it open, bridge it on the back")
     ap.add_argument("--voxel", type=float, default=0.1, help="grill surface resolution in mm")
     a = ap.parse_args()
 
@@ -39,6 +41,7 @@ def main():
         prong_height=a.prong_height, view_direction=a.view, trim_axis=a.trim_axis,
         trim_height=a.trim_height, crown_height=a.crown_height, front_depth=a.front_depth,
         fit_gap=a.fit_gap, voxel_pitch=a.voxel, teeth_count=a.teeth, gum_margin=a.gum_margin,
+        open_front_gap=a.front_gap,
     )
     teeth = clean_mesh(load_mesh(a.input_stl))
     if not teeth.is_watertight:
@@ -52,6 +55,8 @@ def main():
     if r["stones_dropped_too_thin"]:
         print(f"Dropped {r['stones_dropped_too_thin']} stones where the metal is too thin for the culet")
     print(f"Metal: {r['metal_volume_mm3']} mm3, 14k ~{r['metal_weight_g']['14k']} g, watertight={r['watertight']}")
+    if "gum_contact_mm2" in r:
+        print(f"Gum contact: {r['gum_contact_mm2']} mm2, pieces: {r['pieces']}, gaps: {r['open_gaps_mm']}")
     print(f"Output: {out} (open preview.html in a browser)")
 
 

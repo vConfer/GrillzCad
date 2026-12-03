@@ -138,10 +138,15 @@ def _clean_teeth(seg, pixel, s0, teeth_bounds, other_bounds):
     return out
 
 
-def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0):
+def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0, open_gaps=()):
     """
     Returns (tooth_face_mask, labels_per_face, info).
-    labels: 0 unknown, 1 gum, 2 other teeth, 3.. the selected teeth.
+    labels: 0 unknown, 1 gum, 2 other teeth, 3.. the selected teeth,
+    -1 inside a gap between teeth (never covered).
+    open_gaps: indices i of chosen teeth where the space between tooth i and
+        i+1 is a real gap (diastema). Whatever the scan holds between the two
+        side walls there (often scanner noise or papilla) is left uncovered,
+        and info["connectors"] gets a lingual bridge to keep the grill one piece.
     """
     view = np.asarray(view, float) / np.linalg.norm(view)
     up = np.asarray(up, float) / np.linalg.norm(up)
@@ -197,8 +202,51 @@ def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0):
     flab_region = np.array([np.bincount(row).argmax() for row in fl])
     # region was built from keep_faces in order
     flab[keep_faces] = flab_region
+    gaps, connectors = [], []
+    if open_gaps:
+        x = region.vertices @ np.cross(up, view)
+        z = region.vertices @ view
+        center = (float(np.median(x)), float(z.max() - 25.0))
+        fs, fh, ffacing = arch_coordinates(region.triangles_center, region.face_normals, view, up, arch_center=center)
+        side = np.cross(up, view)
+        ang = fs / 25.0
+        tangent = np.outer(np.cos(ang), side) - np.outer(np.sin(ang), view)
+        along = np.einsum("ij,ij->i", region.face_normals, tangent)
+        for gi in open_gaps:
+            e = chosen[gi][1]
+            near = np.abs(fs - e) < 3.0
+            top = fh[near].max()
+            high = fh > top - 4.0
+            lw = near & high & (along > 0.6) & (fs < e + 1.0)
+            rw = near & high & (along < -0.6) & (fs > e - 1.0)
+            s_l = float(np.median(fs[lw])) if lw.any() else e - 0.3
+            s_r = float(np.median(fs[rw])) if rw.any() else e + 0.3
+            if s_r <= s_l:
+                s_l, s_r = e - 0.3, e + 0.3
+            # the space between teeth widens towards the gum (embrasure), and
+            # scanners often fill it with a web of noise: widen the opening
+            # below the contact point
+            widen = np.clip((top - 3.5 - fh) * 0.6, 0.0, 2.0)
+            inside = (fs > s_l + 0.15 - widen) & (fs < s_r - 0.15 + widen)
+            flab[keep_faces[inside]] = -1
+            gaps.append((s_l, s_r))
+            # lingual bridge at the middle of the crown height
+            hb = top - 3.0
+            ends = []
+            for target in (s_l - 1.2, s_r + 1.2):
+                cand = (ffacing < -0.25) & (np.abs(fh - hb) < 0.6)
+                if not cand.any():
+                    break
+                i = int(np.argmin(np.abs(fs[cand] - target) + np.abs(fh[cand] - hb) * 0.5))
+                f = np.flatnonzero(cand)[i]
+                ends.append((region.triangles_center[f], region.face_normals[f]))
+            if len(ends) == 2:
+                connectors.append(ends)
+
     tooth_mask = flab >= 3
     info = {
+        "gaps_mm": gaps,
+        "connectors": connectors,
         "embrasures_mm": emb.tolist(),
         "teeth_intervals_mm": [list(map(float, t)) for t in chosen],
         "profile": profile,
@@ -207,16 +255,27 @@ def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0):
     return tooth_mask, flab, info
 
 
-def erode_faces(mesh, face_mask, distance):
-    """Shrink a face selection by `distance` mm from its border."""
+def erode_faces(mesh, face_mask, distance, toward=None):
+    """
+    Shrink a face selection by `distance` mm from its border.
+    toward: optional face mask; only border shared with those faces counts
+    (e.g. erode away from the gum but not from a gap).
+    """
     faces = np.flatnonzero(face_mask)
-    sub = mesh.submesh([faces], append=True)
-    edges = sub.edges_sorted
-    uniq, counts = np.unique(edges, axis=0, return_counts=True)
-    border = np.unique(uniq[counts == 1])
-    if len(border) == 0 or distance <= 0:
+    if distance <= 0 or len(faces) == 0:
         return face_mask
-    d, _ = cKDTree(sub.vertices[border]).query(sub.triangles_center)
+    if toward is None:
+        sub = mesh.submesh([faces], append=True)
+        edges = sub.edges_sorted
+        uniq, counts = np.unique(edges, axis=0, return_counts=True)
+        border_pts = sub.vertices[np.unique(uniq[counts == 1])]
+    else:
+        verts_in = np.unique(mesh.faces[faces])
+        verts_other = np.unique(mesh.faces[np.flatnonzero(toward)])
+        border_pts = mesh.vertices[np.intersect1d(verts_in, verts_other)]
+    if len(border_pts) == 0:
+        return face_mask
+    d, _ = cKDTree(border_pts).query(mesh.triangles_center[faces])
     out = np.zeros_like(face_mask)
     out[faces[d >= distance]] = True
     return out

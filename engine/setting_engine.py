@@ -41,8 +41,11 @@ class SettingParams:
     front_depth: float | None = None     # keep N mm back from the front (needs view_direction)
     fit_gap: float = 0.05                # mm between tooth and grill (open scans)
     teeth_count: int | None = None       # cover the front N teeth, following the gum line
-    gum_margin: float = 0.8              # mm the grill stops short of the gum line (its rounded edge
-                                         # then ends about at the gum line). GUESS
+    gum_margin: float = 1.6              # mm the grill stops short of the gum line; its rounded
+                                         # edge reaches ~1 mm further; 1.6 leaves no gum contact on the test scan
+    open_front_gap: bool = False         # real gap between the two front teeth: keep it open,
+                                         # bridge it on the back so the grill stays one piece
+    gap_margin: float = 0.6              # mm the metal stops short of a gap's middle
     voxel_pitch: float = 0.1
     min_culet_clearance: float = 0.05    # mm of metal/air kept above the tooth
 
@@ -68,10 +71,14 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
         if p.view_direction is None or p.trim_axis is None:
             raise ValueError("teeth_count needs view_direction and trim_axis (gums -> biting edge)")
         from engine.gum_line import segment_front_teeth, erode_faces
-        mask, _labels, teeth_info = segment_front_teeth(
-            teeth, p.view_direction, p.trim_axis, n_teeth=p.teeth_count
+        gaps = (p.teeth_count // 2 - 1,) if p.open_front_gap else ()
+        mask, labels, teeth_info = segment_front_teeth(
+            teeth, p.view_direction, p.trim_axis, n_teeth=p.teeth_count, open_gaps=gaps
         )
-        region_faces = erode_faces(teeth, mask, p.gum_margin)
+        not_tooth = labels < 3
+        gum_side = (labels >= 0) & not_tooth
+        region_faces = erode_faces(teeth, mask, p.gum_margin, toward=gum_side)
+        region_faces = erode_faces(teeth, region_faces, p.gap_margin, toward=labels == -1)
 
     grill, _outer = make_grill_solid(
         teeth, thickness=p.thickness, pitch=p.voxel_pitch,
@@ -122,6 +129,11 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
     stones = kept
 
     body = to_manifold(grill)
+    if teeth_info is not None:
+        for (pa, na), (pb, nb) in teeth_info["connectors"]:
+            a = np.asarray(pa) + np.asarray(na) * (p.fit_gap + p.thickness / 2)
+            b = np.asarray(pb) + np.asarray(nb) * (p.fit_gap + p.thickness / 2)
+            body = body + _capsule(a, b, p.thickness * 0.6)
     prong_pts = []
     adds = []
     if p.style == "pave" and stones:
@@ -148,6 +160,10 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
         body = body - union_all(cutters)
 
     grill_set = to_trimesh(body)
+    # drop zero-volume slivers some booleans leave behind
+    parts = grill_set.split(only_watertight=False)
+    if len(parts) > 1:
+        grill_set = trimesh.util.concatenate([q for q in parts if abs(q.volume) > 0.01])
     stones_mesh = None
     if stones:
         stones_mesh = trimesh.util.concatenate([
@@ -171,7 +187,38 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
     }
     if teeth_info is not None:
         report["teeth_intervals_mm"] = teeth_info["teeth_intervals_mm"]
+        report["open_gaps_mm"] = teeth_info["gaps_mm"]
+        report["gum_contact_mm2"], contact_pts = _gum_contact_area(teeth, labels, grill_set, p.fit_gap)
+        report["gum_contact_points"] = contact_pts
+    report["pieces"] = len(grill_set.split(only_watertight=False))  # 1 = one-piece grill
     return SettingResult(grill_set, stones_mesh, stones, prong_pts, report)
+
+
+def _capsule(a, b, radius, sections=24):
+    import manifold3d
+    length = float(np.linalg.norm(b - a))
+    cyl = manifold3d.Manifold.cylinder(length, radius, radius, sections)
+    cyl = cyl + manifold3d.Manifold.sphere(radius, sections) + \
+        manifold3d.Manifold.sphere(radius, sections).translate([0, 0, length])
+    return place(cyl, a, (b - a) / length)
+
+
+def _gum_contact_area(scan, labels, grill, fit_gap):
+    """Area (mm2) of gum surface that the grill touches or covers."""
+    gum = np.flatnonzero(labels == 1)
+    if len(gum) == 0:
+        return 0.0, []
+    lo, hi = grill.bounds
+    c = scan.triangles_center[gum]
+    near = np.all((c > lo - 0.5) & (c < hi + 0.5), axis=1)
+    gum = gum[near]
+    if len(gum) == 0:
+        return 0.0, []
+    from scipy.spatial import cKDTree
+    d, _ = cKDTree(grill.vertices).query(scan.triangles_center[gum])
+    touching = d < fit_gap + 0.1
+    pts = scan.triangles_center[gum[touching]]
+    return round(float(scan.area_faces[gum[touching]].sum()), 2), pts[::max(1, len(pts) // 200)].round(2).tolist()
 
 
 def export_result(result: SettingResult, output_dir):
