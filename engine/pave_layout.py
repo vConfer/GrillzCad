@@ -92,45 +92,7 @@ def layout_stones(
         return [], None, direction
 
     design = grill.submesh([faces], append=True)
-    r = stone.radius
-    if girdle_depth is None:
-        girdle_depth = 0.15 * stone.diameter
-    if pitch is None:
-        pitch = stone.diameter + gap
-
-    bpts = boundary_points(design)
-    btree = cKDTree(bpts) if len(bpts) else None
-    vtree = cKDTree(design.vertices)
-
-    # Dense candidates on the front surface, visited row by row as seen from
-    # the front (bottom to top, left to right).
-    cand, _ = trimesh.sample.sample_surface_even(
-        design, count=int(design.area / (pitch * pitch) * 150) + 50, radius=pitch / 12
-    )
-    up = np.array([0.0, 0.0, 1.0]) if abs(direction[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u_axis = np.cross(up, direction)
-    u_axis /= np.linalg.norm(u_axis)
-    v_axis = np.cross(direction, u_axis)
-    rel = cand - cand.mean(axis=0)
-    row = np.floor((rel @ v_axis) / (pitch * 0.1))
-    order = np.lexsort((rel @ u_axis, row))
-    cand = cand[order]
-
-    # Keep candidates whose girdle stays `edge_margin` inside the front surface.
-    if btree is not None:
-        ok = btree.query(cand)[0] >= r + edge_margin
-        cand = cand[ok]
-    if len(cand) == 0:
-        return [], design, direction
-
-    normals = np.array([smoothed_normal(design, vtree, p, r) for p in cand])
-    girdles = cand - normals * girdle_depth
-
-    stones = _advancing_front(
-        design, vtree, btree, cand, normals, girdles, rel @ v_axis, rel @ u_axis,
-        r, edge_margin, girdle_depth, pitch, stone.diameter, cand.mean(axis=0), u_axis, v_axis,
-    )
-
+    stones = pack_on_design(design, stone, gap, edge_margin, girdle_depth, direction, pitch)
     return stones, design, direction
 
 
@@ -222,3 +184,48 @@ def _advancing_front(design, vtree, btree, cand, normals, girdles, cand_v, cand_
             break
 
     return placed
+
+
+def pack_on_design(design, stone, gap=0.15, edge_margin=0.3, girdle_depth=None, direction=None, pitch=None):
+    """Pack stones on a front surface mesh (see module docstring)."""
+    direction = np.asarray(direction, dtype=float)
+    r = stone.radius
+    if girdle_depth is None:
+        girdle_depth = 0.15 * stone.diameter
+    if pitch is None:
+        pitch = stone.diameter + gap
+
+    bpts = boundary_points(design)
+    btree = cKDTree(bpts) if len(bpts) else None
+    vtree = cKDTree(design.vertices)
+
+    # Dense candidates on the front surface, visited row by row as seen from
+    # the front (bottom to top, left to right).
+    cand, _ = trimesh.sample.sample_surface_even(
+        design, count=int(design.area / (pitch * pitch) * 150) + 50, radius=pitch / 12
+    )
+    up = np.array([0.0, 0.0, 1.0]) if abs(direction[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u_axis = np.cross(up, direction)
+    u_axis /= np.linalg.norm(u_axis)
+    v_axis = np.cross(direction, u_axis)
+    rel = cand - cand.mean(axis=0)
+    row = np.floor((rel @ v_axis) / (pitch * 0.1))
+    order = np.lexsort((rel @ u_axis, row))
+    cand = cand[order]
+
+    # Keep candidates whose girdle stays `edge_margin` inside the front surface.
+    if btree is not None:
+        ok = btree.query(cand)[0] >= r + edge_margin
+        cand = cand[ok]
+    if len(cand) == 0:
+        return []
+
+    normals = np.array([smoothed_normal(design, vtree, p, r) for p in cand])
+    girdles = cand - normals * girdle_depth
+
+    stones = _advancing_front(
+        design, vtree, btree, cand, normals, girdles, rel @ v_axis, rel @ u_axis,
+        r, edge_margin, girdle_depth, pitch, stone.diameter, cand.mean(axis=0), u_axis, v_axis,
+    )
+
+    return stones
