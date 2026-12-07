@@ -80,12 +80,13 @@ def prepare_body(teeth: trimesh.Trimesh, params: SettingParams) -> GrillBody:
     """Step 1: the metal grill over the teeth, plus where stones can go."""
     p = params
     region_faces = None
+    field = None
     teeth_info = None
     labels = None
     if p.teeth_count:
         if p.view_direction is None or p.trim_axis is None:
             raise ValueError("teeth_count needs view_direction and trim_axis (gums -> biting edge)")
-        from engine.gum_line import segment_front_teeth, erode_faces
+        from engine.gum_line import segment_front_teeth, erode_faces, region_field
         gaps = (p.teeth_count // 2 - 1,) if p.open_front_gap else ()
         mask, labels, teeth_info = segment_front_teeth(
             teeth, p.view_direction, p.trim_axis, n_teeth=p.teeth_count, open_gaps=gaps
@@ -93,12 +94,13 @@ def prepare_body(teeth: trimesh.Trimesh, params: SettingParams) -> GrillBody:
         gum_side = (labels >= 0) & (labels < 3)
         region_faces = erode_faces(teeth, mask, p.gum_margin, toward=gum_side)
         region_faces = erode_faces(teeth, region_faces, p.gap_margin, toward=labels == -1)
+        field = region_field(teeth, mask, [(gum_side, p.gum_margin), (labels == -1, p.gap_margin)])
 
     grill, _outer = make_grill_solid(
         teeth, thickness=p.thickness, pitch=p.voxel_pitch,
         trim_axis=p.trim_axis, trim_height=p.trim_height, crown_height=p.crown_height,
         view=p.view_direction, front_depth=p.front_depth, fit_gap=p.fit_gap,
-        region_faces=region_faces,
+        region_faces=None if field is not None else region_faces, region_field=field,
     )
 
     # Front/back axis from the teeth themselves (thinnest direction). With a
