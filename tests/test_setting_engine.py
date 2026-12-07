@@ -91,3 +91,10 @@ def test_open_scan_surface(teeth):
     result = run_setting(scan, params)
     assert result.grill.is_watertight
     assert result.report["stone_count"] > 10
+
+
+def test_drop_overlaps_keeps_gap():
+    from engine.setting_engine import drop_overlaps
+    s = lambda x, d=1.0: {"girdle_center": [x, 0, 0], "diameter": d}
+    kept = drop_overlaps([s(0), s(0.6), s(1.15), s(2.45, 1.2)], gap=0.15)
+    assert [k["girdle_center"][0] for k in kept] == [0, 1.15, 2.45]

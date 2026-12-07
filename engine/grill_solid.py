@@ -63,13 +63,43 @@ def crop_mesh(mesh, plane_normal, plane_value):
     return out
 
 
-def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.1):
+def _round_intersect(a, b, r):
+    """Intersection of two SDF-like fields (negative inside) with a rounded fillet of radius r."""
+    return np.minimum(-r, np.maximum(a, b)) + np.sqrt(np.maximum(a + r, 0) ** 2 + np.maximum(b + r, 0) ** 2)
+
+
+def _add_hull(field, points, lo, pitch, keep_out, blend=0.5):
+    """Smooth union of field with the convex hull of points, kept where keep_out < 0."""
+    from scipy.spatial import ConvexHull
+    eq = ConvexHull(points).equations  # n.x + d <= 0 inside
+    a = np.floor((points.min(axis=0) - 2 * blend - lo) / pitch).astype(int)
+    b = np.ceil((points.max(axis=0) + 2 * blend - lo) / pitch).astype(int) + 1
+    a = np.maximum(a, 0)
+    b = np.minimum(b, field.shape)
+    sl = tuple(slice(i, j) for i, j in zip(a, b))
+    g = np.stack(np.meshgrid(*[np.arange(i, j) for i, j in zip(a, b)], indexing="ij"), -1) * pitch + lo
+    hull = (g @ eq[:, :3].T + eq[:, 3]).max(axis=-1)
+    hull = np.maximum(hull, keep_out[sl])
+    f = field[sl]
+    h = np.clip(0.5 + 0.5 * (hull - f) / blend, 0, 1)  # polynomial smooth-min
+    field[sl] = hull * (1 - h) + f * h - blend * h * (1 - h)
+    return field
+
+
+def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.1,
+                    vertex_field=None, edge_smooth=0.6, edge_round=None, webs=()):
     """
     Grill body for an OPEN scan surface (intraoral scan: teeth + gums, no back).
 
     Builds a signed distance to the scan from its face normals (positive on the
     air side) and keeps the band fit_gap <= d <= fit_gap + thickness as a solid.
     The scan's normals must point out of the teeth, which is how scanners export.
+
+    vertex_field: optional per-vertex value on the scan (mm, > 0 where the grill
+    goes). The grill is clipped at its zero contour, smoothed over edge_smooth mm,
+    with the rim rounded by edge_round mm (default 0.4 * thickness).
+    webs: point sets whose convex hulls are added as solid metal on the air
+    side (e.g. across the back of a gap), blended smoothly into the band.
     """
     from skimage.measure import marching_cubes
 
@@ -82,14 +112,21 @@ def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.
     count = int(scan.area / (pitch * pitch) * 4) + 1000
     pts, fid = trimesh.sample.sample_surface(scan, count)
     nrm = scan.face_normals[fid]
+    val = None
+    if vertex_field is not None:
+        bary = trimesh.triangles.points_to_barycentric(scan.triangles[fid], pts)
+        val = np.einsum("ij,ij->i", bary, np.asarray(vertex_field, float)[scan.faces[fid]])
     idx = np.floor((pts - lo) / pitch).astype(int)
     flat = np.ravel_multi_index(idx.T, shape)
     order = np.argsort(flat)
     flat, pts, nrm = flat[order], pts[order], nrm[order]
+    if val is not None:
+        val = val[order]
     uniq, start_idx, counts = np.unique(flat, return_index=True, return_counts=True)
     surf_pt = np.add.reduceat(pts, start_idx) / counts[:, None]
     surf_n = np.add.reduceat(nrm, start_idx)
     surf_n /= np.maximum(np.linalg.norm(surf_n, axis=1, keepdims=True), 1e-9)
+    surf_v = np.add.reduceat(val, start_idx) / counts if val is not None else None
 
     occ = np.zeros(shape, dtype=bool)
     occ.flat[uniq] = True
@@ -107,22 +144,42 @@ def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.
     # exact-ish distance with sign from the nearest surface normal
     udist = np.linalg.norm(to_p, axis=1).reshape(shape)
     sdist = np.sign(signed).reshape(shape) * udist
-    del grid, to_p, signed
+    vox_v = surf_v[row].reshape(shape) if surf_v is not None else None
+    del grid, to_p, signed, row
 
     # Smooth for a clean surface, but never let smoothing across a sign flip
     # (far from the scan, or past its open edges) invent material.
-    sdist = ndimage.gaussian_filter(sdist, sigma=0.8)
+    sdist = ndimage.gaussian_filter(sdist, sigma=1.2)
     field = np.maximum(fit_gap - sdist, sdist - (fit_gap + thickness))
     field = np.maximum(field, udist - (fit_gap + thickness + 2 * pitch))
+    if vox_v is not None:
+        # a smooth, rounded rim instead of one that follows the scan triangles
+        # (never smooth across a narrow cut such as the front-teeth gap)
+        vox_v = np.minimum(ndimage.gaussian_filter(vox_v, sigma=edge_smooth / pitch),
+                           ndimage.gaussian_filter(vox_v, sigma=0.25 / pitch) + 0.2)
+        r = 0.4 * thickness if edge_round is None else edge_round
+        field = _round_intersect(field, -vox_v, r)
+    for pts_w in webs:
+        field = _add_hull(field, pts_w, lo, pitch, fit_gap - sdist, blend=0.8 * thickness)
     verts, faces, _, _ = marching_cubes(field, level=0.0, spacing=(pitch,) * 3, allow_degenerate=False)
     shell = trimesh.Trimesh(vertices=verts + lo, faces=faces, process=True)
-    trimesh.smoothing.filter_taubin(shell, iterations=8)
+    trimesh.smoothing.filter_taubin(shell, iterations=20)
     parts = shell.split(only_watertight=True)
     if not len(parts):
         raise ValueError("Could not build a closed grill from the scan; try a smaller voxel pitch")
-    shell = max(parts, key=lambda q: q.volume)
-    shell.fix_normals()
-    return shell
+    # keep every real piece (a clipped gap can split the band; connectors join it later)
+    big = max(q.volume for q in parts)
+    parts = [q for q in parts if q.volume > 0.05 * big]
+    for q in parts:
+        q.fix_normals()
+    return parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
+
+
+def _sub_field(mesh, face_keep, field):
+    """Submesh of the kept faces, with the matching per-vertex field values."""
+    uniq, inv = np.unique(mesh.faces[face_keep].reshape(-1), return_inverse=True)
+    sub = trimesh.Trimesh(mesh.vertices[uniq], inv.reshape(-1, 3), process=False)
+    return sub, np.asarray(field)[uniq]
 
 
 def make_grill_solid(
@@ -136,6 +193,8 @@ def make_grill_solid(
     front_depth=None,
     fit_gap=0.05,
     region_faces=None,
+    region_field=None,
+    webs=(),
 ):
     """
     teeth: teeth / stone-model mesh (mm). Watertight models are offset and
@@ -150,8 +209,17 @@ def make_grill_solid(
     region_faces: optional boolean face mask (e.g. the crowns of the chosen
         teeth from gum_line.segment_front_teeth); the grill is built over
         exactly that part of the scan and follows its border (the gum line).
+    region_field: optional per-vertex field on teeth (mm, > 0 inside, see
+        gum_line.region_field). Used instead of region_faces: the grill edge
+        follows its zero contour, smoothed and rounded.
     Returns (grill_mesh, outer_surface_mesh_or_None).
     """
+    if region_field is not None:
+        f = np.asarray(region_field, float)
+        keep = f[teeth.faces].max(axis=1) > -(thickness + 1.5)
+        region, rf = _sub_field(teeth, keep, f)
+        grill = to_manifold(band_solid_open(region, thickness, fit_gap, pitch, vertex_field=rf, webs=webs))
+        return to_trimesh(grill), None
     if region_faces is not None:
         region = teeth.submesh([np.flatnonzero(region_faces)], append=True)
         grill = to_manifold(band_solid_open(region, thickness, fit_gap, pitch))

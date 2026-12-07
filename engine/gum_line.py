@@ -226,7 +226,7 @@ def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0, open_gaps=()
             # the space between teeth widens towards the gum (embrasure), and
             # scanners often fill it with a web of noise: widen the opening
             # below the contact point
-            widen = np.clip((top - 3.5 - fh) * 0.6, 0.0, 2.0)
+            widen = np.clip((top - 3.5 - fh) * 0.3, 0.0, 0.5)
             inside = (fs > s_l + 0.15 - widen) & (fs < s_r - 0.15 + widen)
             flab[keep_faces[inside]] = -1
             gaps.append((s_l, s_r))
@@ -279,3 +279,33 @@ def erode_faces(mesh, face_mask, distance, toward=None):
     out = np.zeros_like(face_mask)
     out[faces[d >= distance]] = True
     return out
+
+
+def region_field(mesh, face_mask, margins):
+    """
+    Smooth per-vertex field for a face selection: about +d mm inside, where d is
+    the distance to the nearest border, minus that border's margin. Its zero
+    contour is the eroded border, but smooth instead of following triangles.
+    margins: list of (toward_face_mask or None, margin_mm). None means any
+        border of the selection.
+    """
+    faces = np.flatnonzero(face_mask)
+    inside = np.zeros(len(mesh.vertices), bool)
+    inside[mesh.faces[faces]] = True
+    outside = np.zeros(len(mesh.vertices), bool)
+    outside[mesh.faces[np.flatnonzero(~face_mask)]] = True
+    border = inside & outside
+    d_all, _ = cKDTree(mesh.vertices[border]).query(mesh.vertices)
+    field = np.where(inside, d_all, -d_all)
+    for toward, margin in margins:
+        if toward is None:
+            b = border
+        else:
+            near = np.zeros(len(mesh.vertices), bool)
+            near[mesh.faces[np.flatnonzero(toward)]] = True
+            b = border & near
+        if not b.any():
+            continue
+        d, _ = cKDTree(mesh.vertices[b]).query(mesh.vertices[inside])
+        field[inside] = np.minimum(field[inside], d - margin)
+    return field

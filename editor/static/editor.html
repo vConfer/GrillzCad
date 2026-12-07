@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GrillzCAD stone editor</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ecebe7,#121417);--panel:light-dark(#ffffff,#1c1f24);--ink:light-dark(#1d1c1a,#ebe8e3);--muted:light-dark(#66625c,#a19d97);--line:light-dark(#d9d6d0,#30343b);--accent:light-dark(#b07d12,#e0b04a);--accent-ink:light-dark(#ffffff,#1a1407);--warn:#d8432f;--sel:#2f7fe0}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-columns:300px 1fr;height:100%}
+#side{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+#view{position:relative}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+h1{font-size:18px;margin:0}
+h2{font-size:13px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+button,select,input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:36px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600;width:100%}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+label.f{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0}
+label.f input[type=range]{flex:1}
+input[type=number]{width:78px}
+.stats{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-variant-numeric:tabular-nums}
+.stats b{font-weight:600;text-align:right}
+.warn{color:var(--warn)}
+.muted{color:var(--muted);font-size:13px}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#overlay[hidden]{display:none}
+#overlay div{background:var(--panel);border:1px solid var(--line);padding:14px 18px;border-radius:10px;max-width:360px}
+#hud{position:absolute;left:12px;bottom:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;color:var(--muted)}
+#viewtabs{position:absolute;right:12px;top:12px;display:flex;gap:6px}
+#viewtabs button{background:var(--panel)}
+#viewtabs button.on{background:var(--accent)}
+#downloads a{color:var(--accent);display:block;margin:4px 0}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:auto 1fr}#side{max-height:45vh;border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div><h1>Stone editor</h1><div class="muted" id="status">Loading…</div></div>
+
+    <section>
+      <h2>Tool</h2>
+      <div class="seg">
+        <button id="mSelect" class="on" title="Select and drag stones (S)">Select</button>
+        <button id="mAdd" title="Click the grill to add a stone (A)">Add</button>
+        <button id="mErase" title="Click stones to remove them (E)">Erase</button>
+      </div>
+      <p class="muted" id="toolhint">Click a stone to select it, shift-click for more, drag to move.</p>
+    </section>
+
+    <section>
+      <h2 id="sizeTitle">New stone size</h2>
+      <label class="f"><input type="range" id="size" min="0.6" max="3" step="0.05" value="1"><span><b id="sizeVal">1.00</b> mm</span></label>
+      <div class="row"><button id="smaller" title="[">− 0.1</button><button id="bigger" title="]">+ 0.1</button><button id="selAll">Select all</button></div>
+    </section>
+
+    <section>
+      <h2>Layout</h2>
+      <label class="f">Gap between stones (mm)<input type="number" id="gap" min="0.05" max="1" step="0.05" value="0.15"></label>
+      <label class="f">Setting<select id="style"><option value="pave">Pavé prongs</option><option value="bezel">Bezel</option></select></label>
+      <div class="row"><button id="auto">Auto fill</button><button id="clear">Clear all</button></div>
+      <div class="row" style="margin-top:6px"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Shift+Z">Redo</button></div>
+    </section>
+
+    <section>
+      <h2>Stones</h2>
+      <div class="stats">
+        <span>Count</span><b id="sCount">0</b>
+        <span>Approx. weight</span><b id="sCt">0 ct</b>
+        <span>Sizes</span><b id="sSizes">–</b>
+        <span>Too close</span><b id="sOver">0</b>
+      </div>
+    </section>
+
+    <section>
+      <button class="primary" id="build">Build castable grill</button>
+      <p class="muted" id="buildMsg">Adds prongs or bezels and cuts the seats. Takes 10–60 s.</p>
+      <div id="downloads"></div>
+    </section>
+
+    <p class="muted">Keys: <kbd>S</kbd> select, <kbd>A</kbd> add, <kbd>E</kbd> erase, <kbd>Del</kbd> remove, <kbd>[</kbd> <kbd>]</kbd> size, <kbd>Ctrl Z</kbd> undo. Right-drag pans.</p>
+  </aside>
+  <main id="view">
+    <canvas id="c"></canvas>
+    <div id="viewtabs"><button id="vEdit" class="on">Edit</button><button id="vBuilt" disabled>Built</button><button id="vTeeth">Teeth</button></div>
+    <div id="hud">Drag to orbit · scroll to zoom</div>
+    <div id="overlay"><div id="overlayMsg">Building the grill body from your scan…</div></div>
+  </main>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+{
+const $ = id => document.getElementById(id);
+const api = (p, body) => fetch(p, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
+
+// ---------- state ----------
+let stones = [];            // {surface_point:[x,y,z], normal:[x,y,z], diameter}
+let selected = new Set();
+let mode = 'select';
+let undoStack = [], redoStack = [];
+const css = getComputedStyle(document.body);
+
+// ---------- three ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(css.backgroundColor);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 2000);
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xfff6e0, 0x2a2016, 2.0));
+const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(0.4, 1, 0.6); camera.add(key);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+
+const gold = new THREE.MeshStandardMaterial({color:0xd4a237, metalness:0.55, roughness:0.32});
+const ivory = new THREE.MeshStandardMaterial({color:0xe9e2d4, roughness:0.7, transparent:true, opacity:0.55});
+const stoneMat = new THREE.MeshPhysicalMaterial({color:0xf3f7ff, roughness:0.05, metalness:0.1, clearcoat:1, flatShading:true});
+const stoneSel = new THREE.MeshPhysicalMaterial({color:0x8fc0ff, roughness:0.05, metalness:0.1, flatShading:true, emissive:0x1a4f9a, emissiveIntensity:0.6});
+const stoneBad = new THREE.MeshPhysicalMaterial({color:0xff8a7a, roughness:0.05, flatShading:true, emissive:0x7a1a10, emissiveIntensity:0.5});
+const ghostMat = new THREE.MeshBasicMaterial({color:0x2f7fe0, transparent:true, opacity:0.45, depthTest:false});
+
+// round brilliant, diameter 1, girdle at y=0, table up (+Y)
+function brilliant() {
+  const pts = [[0,-0.446],[0.275,-0.245],[0.5,-0.015],[0.5,0.015],[0.4,0.104],[0.285,0.177],[0,0.177]].map(([r,y]) => new THREE.Vector2(r,y));
+  const g = new THREE.LatheGeometry(pts, 16); g.computeVertexNormals(); return g;
+}
+const stoneGeo = brilliant();
+const stoneGroup = new THREE.Group(); scene.add(stoneGroup);
+const editGroup = new THREE.Group(); scene.add(editGroup);
+const builtGroup = new THREE.Group(); builtGroup.visible = false; scene.add(builtGroup);
+let metalMesh = null, teethMesh = null;
+const ghost = new THREE.Mesh(stoneGeo, ghostMat); ghost.visible = false; ghost.renderOrder = 10; scene.add(ghost);
+
+const Y = new THREE.Vector3(0,1,0);
+function girdleDepth(d){ return 0.15 * d; }
+// In the edit view stones sit with the girdle on the metal surface so their
+// full size is visible; the build sinks them 0.15 x diameter into their seats.
+function placeMesh(m, s) {
+  const n = new THREE.Vector3(...s.normal).normalize();
+  const p = new THREE.Vector3(...s.surface_point);
+  m.position.copy(p); m.quaternion.setFromUnitVectors(Y, n); m.scale.setScalar(s.diameter);
+}
+
+// ---------- rendering of the stone list ----------
+function girdle(s) { const k = girdleDepth(s.diameter); return s.surface_point.map((v, i) => v - s.normal[i] * k); }
+function tooClose() {
+  const gap = parseFloat($('gap').value) || 0;
+  const bad = new Set();
+  for (let i = 0; i < stones.length; i++) for (let j = i+1; j < stones.length; j++) {
+    const a = girdle(stones[i]), b = girdle(stones[j]);
+    const d = Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+    if (d < (stones[i].diameter + stones[j].diameter)/2 + gap - 0.03) { bad.add(i); bad.add(j); }
+  }
+  return bad;
+}
+function redraw() {
+  while (stoneGroup.children.length > stones.length) stoneGroup.remove(stoneGroup.children[stoneGroup.children.length-1]);
+  while (stoneGroup.children.length < stones.length) stoneGroup.add(new THREE.Mesh(stoneGeo, stoneMat));
+  const bad = tooClose();
+  stones.forEach((s, i) => {
+    const m = stoneGroup.children[i]; m.userData.index = i; placeMesh(m, s);
+    m.material = selected.has(i) ? stoneSel : bad.has(i) ? stoneBad : stoneMat;
+  });
+  $('sCount').textContent = stones.length;
+  const ct = stones.reduce((t, s) => t + 0.0038 * s.diameter ** 3, 0);
+  $('sCt').textContent = ct.toFixed(2) + ' ct';
+  const sizes = {}; stones.forEach(s => { const k = s.diameter.toFixed(2); sizes[k] = (sizes[k]||0) + 1; });
+  const keys = Object.keys(sizes).sort((a,b) => a-b);
+  $('sSizes').textContent = keys.length ? keys.map(k => `${k}×${sizes[k]}`).join(', ') : '–';
+  $('sOver').textContent = bad.size; $('sOver').className = bad.size ? 'warn' : '';
+  $('sizeTitle').textContent = selected.size ? `Size of ${selected.size} selected` : 'New stone size';
+  if (selected.size) { const d = stones[[...selected][0]].diameter; $('size').value = d; $('sizeVal').textContent = d.toFixed(2); }
+  $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
+}
+function snapshot() { undoStack.push(JSON.stringify(stones)); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
+function undo() { if (!undoStack.length) return; redoStack.push(JSON.stringify(stones)); stones = JSON.parse(undoStack.pop()); selected.clear(); redraw(); }
+function redo() { if (!redoStack.length) return; undoStack.push(JSON.stringify(stones)); stones = JSON.parse(redoStack.pop()); selected.clear(); redraw(); }
+
+async function snapStones(idx) {
+  try {
+    const r = await api('/api/snap', {stones: idx.map(i => stones[i])});
+    r.stones.forEach((s, k) => { const i = idx[k]; if (stones[i]) stones[i] = {surface_point:s.surface_point, normal:s.normal, diameter:s.diameter}; });
+    redraw();
+  } catch (e) { /* keep client position */ }
+}
+
+// ---------- picking ----------
+const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+function setRay(ev) { const r = canvas.getBoundingClientRect(); ndc.set(((ev.clientX-r.left)/r.width)*2-1, -((ev.clientY-r.top)/r.height)*2+1); ray.setFromCamera(ndc, camera); }
+function hitMetal(ev) {
+  if (!metalMesh) return null; setRay(ev);
+  const h = ray.intersectObject(metalMesh, true)[0]; if (!h) return null;
+  const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+  if (n.dot(ray.ray.direction) > 0) n.negate();
+  return {point:h.point, normal:n};
+}
+function hitStone(ev) { setRay(ev); const h = ray.intersectObjects(stoneGroup.children, false)[0]; return h ? h.object.userData.index : null; }
+
+let drag = null, downAt = null;
+canvas.addEventListener('pointerdown', ev => {
+  if (ev.button !== 0 || builtGroup.visible) return;
+  downAt = [ev.clientX, ev.clientY];
+  if (mode === 'select') {
+    const i = hitStone(ev);
+    if (i !== null) {
+      if (!selected.has(i) && !ev.shiftKey) selected.clear();
+      selected.add(i);
+      drag = {i, moved:false, start:JSON.stringify(stones)}; controls.enabled = false; canvas.setPointerCapture(ev.pointerId); redraw();
+    }
+  }
+});
+canvas.addEventListener('pointermove', ev => {
+  if (mode === 'add' && !drag) {
+    const h = hitMetal(ev);
+    if (h) { ghost.visible = true; placeMesh(ghost, {surface_point:h.point.toArray(), normal:h.normal.toArray(), diameter:parseFloat($('size').value)}); }
+    else ghost.visible = false;
+  }
+  if (!drag) return;
+  const h = hitMetal(ev); if (!h) return;
+  if (!drag.moved) { undoStack.push(drag.start); redoStack = []; drag.moved = true; }
+  stones[drag.i].surface_point = h.point.toArray(); stones[drag.i].normal = h.normal.toArray(); redraw();
+});
+canvas.addEventListener('pointerup', ev => {
+  const click = downAt && Math.hypot(ev.clientX-downAt[0], ev.clientY-downAt[1]) < 5; downAt = null;
+  if (drag) { controls.enabled = true; if (drag.moved) snapStones([drag.i]); drag = null; return; }
+  if (!click || builtGroup.visible) return;
+  if (mode === 'add') {
+    const h = hitMetal(ev); if (!h) return;
+    snapshot(); stones.push({surface_point:h.point.toArray(), normal:h.normal.toArray(), diameter:parseFloat($('size').value)});
+    redraw(); snapStones([stones.length-1]);
+  } else if (mode === 'erase') {
+    const i = hitStone(ev); if (i === null) return;
+    snapshot(); stones.splice(i, 1); selected.clear(); redraw();
+  } else if (mode === 'select') {
+    if (hitStone(ev) === null && !ev.shiftKey) { selected.clear(); redraw(); }
+  }
+});
+canvas.addEventListener('pointerleave', () => { ghost.visible = false; });
+
+// ---------- controls ----------
+function setMode(m) {
+  mode = m; ghost.visible = false;
+  for (const [id, v] of [['mSelect','select'],['mAdd','add'],['mErase','erase']]) $(id).classList.toggle('on', v === m);
+  $('toolhint').textContent = {select:'Click a stone to select it, shift-click for more, drag to move.', add:'Click on the gold to place a stone of the size below.', erase:'Click stones to remove them.'}[m];
+  canvas.style.cursor = m === 'select' ? 'default' : 'crosshair';
+}
+$('mSelect').onclick = () => setMode('select'); $('mAdd').onclick = () => setMode('add'); $('mErase').onclick = () => setMode('erase');
+function resizeSelected(d) {
+  if (!selected.size) return; snapshot();
+  for (const i of selected) stones[i].diameter = Math.round(Math.min(3, Math.max(0.6, d(stones[i].diameter))) * 100) / 100;
+  redraw();
+}
+$('size').oninput = e => { const v = parseFloat(e.target.value); $('sizeVal').textContent = v.toFixed(2); if (selected.size) { for (const i of selected) stones[i].diameter = v; redraw(); } };
+$('size').onpointerdown = () => { if (selected.size) snapshot(); };
+$('smaller').onclick = () => selected.size ? resizeSelected(d => d - 0.1) : ($('size').value = Math.max(0.6, $('size').value - 0.1), $('size').oninput({target:$('size')}));
+$('bigger').onclick = () => selected.size ? resizeSelected(d => d + 0.1) : ($('size').value = Math.min(3, +$('size').value + 0.1), $('size').oninput({target:$('size')}));
+$('selAll').onclick = () => { selected = new Set(stones.map((_, i) => i)); setMode('select'); redraw(); };
+$('gap').onchange = redraw;
+$('undo').onclick = undo; $('redo').onclick = redo;
+$('clear').onclick = () => { if (!stones.length) return; snapshot(); stones = []; selected.clear(); redraw(); };
+$('auto').onclick = async () => {
+  $('auto').disabled = true; $('status').textContent = 'Filling with stones…';
+  try {
+    const r = await api('/api/auto', {params:{stone_diameter:parseFloat($('size').value), gap:parseFloat($('gap').value), style:$('style').value}});
+    snapshot(); stones = r.stones.map(s => ({surface_point:s.surface_point, normal:s.normal, diameter:s.diameter})); selected.clear(); redraw();
+    $('status').textContent = `Auto fill placed ${stones.length} stones. Undo brings back your previous layout.`;
+  } catch (e) { $('status').textContent = 'Auto fill failed: ' + e.message; }
+  $('auto').disabled = false;
+};
+addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'SELECT') return;
+  const k = ev.key.toLowerCase();
+  if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && k === 'y') { ev.preventDefault(); redo(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && k === 'a') { ev.preventDefault(); $('selAll').onclick(); return; }
+  if (k === 's') setMode('select'); else if (k === 'a') setMode('add'); else if (k === 'e') setMode('erase');
+  else if (k === 'delete' || k === 'backspace') { if (selected.size) { snapshot(); stones = stones.filter((_, i) => !selected.has(i)); selected.clear(); redraw(); } }
+  else if (k === '[') $('smaller').onclick(); else if (k === ']') $('bigger').onclick();
+  else if (k === 'escape') { selected.clear(); redraw(); }
+});
+
+// ---------- views ----------
+function showView(v) {
+  const built = v === 'built';
+  editGroup.visible = !built; stoneGroup.visible = !built; builtGroup.visible = built;
+  $('vEdit').classList.toggle('on', !built); $('vBuilt').classList.toggle('on', built);
+  $('hud').textContent = built ? 'Built grill: prongs and seats as they will be cast' : 'Drag to orbit · scroll to zoom';
+}
+$('vEdit').onclick = () => showView('edit'); $('vBuilt').onclick = () => showView('built');
+$('vTeeth').onclick = () => { if (!teethMesh) return; teethMesh.visible = !teethMesh.visible; $('vTeeth').classList.toggle('on', teethMesh.visible); };
+
+// ---------- build ----------
+$('build').onclick = async () => {
+  if (!stones.length) { $('buildMsg').textContent = 'Add some stones first.'; return; }
+  $('build').disabled = true; $('buildMsg').textContent = `Building ${stones.length} stones… this can take a minute.`;
+  try {
+    const r = await api('/api/build', {stones, params:{style:$('style').value, gap:parseFloat($('gap').value)}});
+    const dropped = stones.length - r.stones.length;
+    stones = r.stones.map(s => ({surface_point:s.surface_point, normal:s.normal, diameter:s.diameter})); selected.clear(); redraw();
+    const rep = r.report, w = rep.metal_weight_g || {};
+    $('buildMsg').innerHTML = '';
+    const lines = [`${rep.stone_count} stones, ~${rep.approx_total_carat} ct, ${rep.prong_count} prongs`, `Metal ${rep.metal_volume_mm3} mm³ · 14k ≈ ${w['14k']} g · 10k ≈ ${w['10k']} g`, `${rep.pieces === 1 ? 'One piece' : rep.pieces + ' pieces'}, ${rep.watertight ? 'watertight' : 'NOT watertight'}${rep.gum_contact_mm2 !== undefined ? `, gum contact ${rep.gum_contact_mm2} mm²` : ''}`];
+    if (dropped > 0) lines.push(`${dropped} stones removed: metal too thin behind them.`);
+    lines.push(`Saved in ${rep.output_dir}`);
+    for (const t of lines) { const d = document.createElement('div'); d.textContent = t; $('buildMsg').appendChild(d); }
+    $('downloads').innerHTML = '';
+    for (const [f, label] of [['grill_set.stl','Castable grill (STL)'],['stones.stl','Stones (STL)'],['report.json','Report (JSON)'],['editor_stones.json','Stone layout (JSON)']]) {
+      const a = document.createElement('a'); a.href = '/files/' + f; a.textContent = label; a.download = f; $('downloads').appendChild(a);
+    }
+    await loadGlb('/api/result.glb', builtGroup, true);
+    $('vBuilt').disabled = false; showView('built');
+  } catch (e) { $('buildMsg').textContent = 'Build failed: ' + e.message; }
+  $('build').disabled = false;
+};
+
+// ---------- loading ----------
+function loadGlb(url, group, built) {
+  return new Promise((res, rej) => new GLTFLoader().load(url, g => {
+    group.clear();
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      if (/stone/i.test(o.name)) o.material = stoneMat;
+      else if (/teeth/i.test(o.name)) { o.material = ivory; o.visible = false; if (!built) teethMesh = o; }
+      else { o.material = gold; if (!built) metalMesh = o; }
+    });
+    group.add(g.scene); res();
+  }, undefined, rej));
+}
+function frame(view, up) {
+  const box = new THREE.Box3().setFromObject(metalMesh || editGroup), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+  const v = new THREE.Vector3(...view).normalize(); let u = new THREE.Vector3(...up).normalize();
+  if (Math.abs(u.dot(v)) > 0.9) u = Math.abs(v.y) < 0.9 ? new THREE.Vector3(0,1,0) : new THREE.Vector3(1,0,0);
+  camera.up.copy(u); camera.position.copy(c).addScaledVector(v, size * 1.15); controls.target.copy(c); controls.update();
+}
+async function boot() {
+  let st;
+  for (;;) {
+    st = await api('/api/state');
+    if (st.status === 'ready') break;
+    if (st.status === 'error') { $('overlayMsg').textContent = 'Could not build the grill: ' + st.error; $('status').textContent = 'Error'; return; }
+    $('overlayMsg').textContent = st.status + ' This takes about a minute for a full scan.';
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  await loadGlb('/api/body.glb', editGroup, false);
+  stones = st.stones.map(s => ({surface_point:s.surface_point, normal:s.normal, diameter:s.diameter}));
+  $('size').value = st.params.stone_diameter; $('sizeVal').textContent = (+st.params.stone_diameter).toFixed(2);
+  $('gap').value = st.params.gap; $('style').value = st.params.style;
+  frame(st.view || [0,0,1], st.up || [0,0,1]);
+  $('overlay').hidden = true; $('status').textContent = `Auto layout placed ${stones.length} stones. Edit them, then build.`;
+  redraw();
+}
+function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(canvas.parentElement); resize();
+(function loop(){ requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
+boot().catch(e => { $('overlayMsg').textContent = 'Could not reach the editor server: ' + e.message; });
+}
+</script>
+</body>
+</html>
