@@ -15,12 +15,12 @@ def build_parser(description="Set diamonds on a grill built from a teeth STL."):
     ap.add_argument("--output", default="outputs_setting")
     ap.add_argument("--style", choices=["pave", "bezel"], default="pave")
     ap.add_argument("--stone-diameter", type=float, default=1.0)
-    ap.add_argument("--gap", type=float, default=0.15)
+    ap.add_argument("--gap", type=float, default=0.12)
     ap.add_argument("--edge-margin", type=float, default=0.3)
     ap.add_argument("--thickness", type=float, default=1.0)
     ap.add_argument("--girdle-depth", type=float, default=None)
     ap.add_argument("--prong-diameter", type=float, default=None)
-    ap.add_argument("--prong-height", type=float, default=0.3)
+    ap.add_argument("--prong-height", type=float, default=0.05)
     ap.add_argument("--view", type=vec, default=None, help="front direction x,y,z (towards viewer)")
     ap.add_argument("--trim-axis", type=vec, default=None, help="gum trim plane normal x,y,z")
     ap.add_argument("--trim-height", type=float, default=None, help="mm above lowest point along trim axis")
@@ -29,7 +29,7 @@ def build_parser(description="Set diamonds on a grill built from a teeth STL."):
     ap.add_argument("--fit-gap", type=float, default=0.05, help="mm gap between tooth and grill (open scans)")
     ap.add_argument("--teeth", type=int, default=None,
                     help="cover the front N teeth, following the gum line (open scans; needs --view and --trim-axis)")
-    ap.add_argument("--gum-margin", type=float, default=1.6, help="mm the grill stops short of the gum line")
+    ap.add_argument("--gum-margin", type=float, default=0.4, help="mm the grill stops short of the gum line")
     ap.add_argument("--front-gap", action="store_true",
                     help="real gap between the 2 front teeth: keep it open, bridge it on the back")
     ap.add_argument("--voxel", type=float, default=0.1, help="grill surface resolution in mm")

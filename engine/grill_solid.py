@@ -149,7 +149,7 @@ def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.
 
     # Smooth for a clean surface, but never let smoothing across a sign flip
     # (far from the scan, or past its open edges) invent material.
-    sdist = ndimage.gaussian_filter(sdist, sigma=0.8)
+    sdist = ndimage.gaussian_filter(sdist, sigma=1.2)
     field = np.maximum(fit_gap - sdist, sdist - (fit_gap + thickness))
     field = np.maximum(field, udist - (fit_gap + thickness + 2 * pitch))
     if vox_v is not None:
@@ -163,7 +163,7 @@ def band_solid_open(scan: trimesh.Trimesh, thickness=1.0, fit_gap=0.05, pitch=0.
         field = _add_hull(field, pts_w, lo, pitch, fit_gap - sdist, blend=0.8 * thickness)
     verts, faces, _, _ = marching_cubes(field, level=0.0, spacing=(pitch,) * 3, allow_degenerate=False)
     shell = trimesh.Trimesh(vertices=verts + lo, faces=faces, process=True)
-    trimesh.smoothing.filter_taubin(shell, iterations=8)
+    trimesh.smoothing.filter_taubin(shell, iterations=20)
     parts = shell.split(only_watertight=True)
     if not len(parts):
         raise ValueError("Could not build a closed grill from the scan; try a smaller voxel pitch")

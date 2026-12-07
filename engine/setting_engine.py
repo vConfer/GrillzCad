@@ -25,12 +25,12 @@ METAL_DENSITY = {"10k": 11.6, "14k": 13.1, "18k": 15.6, "silver_925": 10.4}
 class SettingParams:
     style: str = "pave"              # "pave" (shared prongs) or "bezel"
     stone_diameter: float = 1.0      # mm, round brilliant
-    gap: float = 0.15                # mm between girdles (pave)
+    gap: float = 0.12                # mm between girdles (pave)
     edge_margin: float = 0.3         # mm from girdle to edge of front surface
     thickness: float = 1.0           # mm metal over the teeth
     girdle_depth: float | None = None  # mm below surface, default 0.15*d
     prong_diameter: float | None = None  # default max(0.3, 0.35*d)
-    prong_height: float = 0.3        # mm above the surface
+    prong_height: float = 0.05       # mm the bead centre sits above the surface (low beads)
     bezel_wall: float = 0.3
     seat_clearance: float = 0.02
     view_direction: list | None = None   # towards the viewer; auto if None
@@ -40,8 +40,7 @@ class SettingParams:
     front_depth: float | None = None     # keep N mm back from the front (needs view_direction)
     fit_gap: float = 0.05                # mm between tooth and grill (open scans)
     teeth_count: int | None = None       # cover the front N teeth, following the gum line
-    gum_margin: float = 1.6              # mm the grill stops short of the gum line; its rounded
-                                         # edge reaches ~1 mm further; 1.6 leaves no gum contact on the test scan
+    gum_margin: float = 0.4              # mm the grill stops short of the gum line (smooth, rounded edge)
     open_front_gap: bool = False         # real gap between the two front teeth: keep it open,
                                          # bridge it on the back so the grill stays one piece
     gap_margin: float = 0.6              # mm the metal stops short of a gap's middle
@@ -155,12 +154,39 @@ def auto_layout(body: GrillBody, teeth: trimesh.Trimesh, params: SettingParams):
     if body.design is None:
         return [], 0
     from engine.pave_layout import pack_on_design
-    stones = pack_on_design(
-        body.design, stone, gap=p.gap, edge_margin=edge_margin,
-        girdle_depth=_girdle_depth(p, stone.diameter), direction=body.direction, pitch=pitch,
-    )
+    stones = []
+    for patch in _tooth_patches(body, teeth):
+        # each tooth is packed on its own, so a polished rim runs round every
+        # tooth and no stone straddles the groove between two teeth
+        stones += pack_on_design(
+            patch, stone, gap=p.gap, edge_margin=edge_margin,
+            girdle_depth=_girdle_depth(p, stone.diameter), direction=body.direction, pitch=pitch,
+        )
     stones = drop_overlaps(stones, pitch - stone.diameter)
     return check_culets(stones, teeth, p)
+
+
+def _tooth_patches(body, teeth, min_area=2.0):
+    """The stone area split per tooth (whole area when teeth are not segmented)."""
+    if body.labels is None or body.teeth_info is None:
+        return [body.design]
+    from scipy.spatial import cKDTree
+    tooth = np.flatnonzero(body.labels >= 3)
+    if len(tooth) == 0:
+        return [body.design]
+    _, i = cKDTree(teeth.triangles_center[tooth]).query(body.design.triangles_center)
+    lab = body.labels[tooth[i]]
+    patches = []
+    for t in np.unique(lab):
+        f = np.flatnonzero(lab == t)
+        sub = body.design.submesh([f], append=True)
+        # keep the largest connected bit of each tooth
+        parts = sub.split(only_watertight=False)
+        if len(parts):
+            sub = max(parts, key=lambda m: m.area)
+        if sub.area >= min_area:
+            patches.append(sub)
+    return patches
 
 
 def drop_overlaps(stones, gap, tol=0.02):

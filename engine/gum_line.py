@@ -226,7 +226,7 @@ def segment_front_teeth(scan, view, up, n_teeth=6, crop_depth=22.0, open_gaps=()
             # the space between teeth widens towards the gum (embrasure), and
             # scanners often fill it with a web of noise: widen the opening
             # below the contact point
-            widen = np.clip((top - 3.5 - fh) * 0.6, 0.0, 2.0)
+            widen = np.clip((top - 3.5 - fh) * 0.3, 0.0, 0.5)
             inside = (fs > s_l + 0.15 - widen) & (fs < s_r - 0.15 + widen)
             flab[keep_faces[inside]] = -1
             gaps.append((s_l, s_r))

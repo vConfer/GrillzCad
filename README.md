@@ -25,7 +25,7 @@ To cover a number of front teeth and follow the gum line (open scans), use `--te
 .venv/bin/python run_setting.py scan.stl --view 0,0,1 --trim-axis 0,1,0 --teeth 6
 ```
 
-`engine/gum_line.py` unrolls the front of the arch (facial and lingual sides) into images of surface concavity, finds the gaps between teeth from dips in biting-edge height, and splits teeth from gum with a marker watershed along the gum-line valley. The grill covers the chosen crowns front and back and stops `--gum-margin` mm (default 1.6) short of the gum line, so its rounded edge stays off the gums; `report.json` gives `gum_contact_mm2` (gum area within 0.1 mm of the metal) and `pieces`.
+`engine/gum_line.py` unrolls the front of the arch (facial and lingual sides) into images of surface concavity, finds the gaps between teeth from dips in biting-edge height, and splits teeth from gum with a marker watershed along the gum-line valley. The grill covers the chosen crowns front and back and stops `--gum-margin` mm (default 0.4) short of the gum line, with a smooth rounded edge. Stones are packed tooth by tooth, leaving a polished rim round each tooth; `report.json` gives `gum_contact_mm2` (gum area within 0.1 mm of the metal) and `pieces`.
 
 `--front-gap` keeps a real gap between the two front teeth open: the scan between the two side walls (often scanner noise) is left uncovered, the opening widens towards the gum, and a bar on the back bridges the gap so the grill stays one piece.
 
