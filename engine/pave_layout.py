@@ -44,6 +44,32 @@ def front_faces(mesh, direction=None, normal_threshold=0.35, axis=None, exclude=
     return best[1], best[2]
 
 
+def arch_front_faces(mesh, view, up, center_back=25.0, normal_threshold=0.3, exclude=None):
+    """
+    Front faces of a curved arch: faces turned outward from the arch centre
+    (a point center_back mm behind the front, on the arch's mid line) and not
+    hidden along that outward direction. Unlike one global view direction,
+    this also covers the sides of the canines and the faces next to a gap.
+    """
+    v = np.asarray(view, float) / np.linalg.norm(view)
+    u = np.asarray(up, float) / np.linalg.norm(up)
+    c = mesh.triangles_center
+    side = np.cross(u, v)
+    center = np.median(c @ side) * side + ((c @ v).max() - center_back) * v
+    radial = c - center
+    radial -= np.outer(radial @ u, u)
+    radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-9)
+    facing = np.einsum("ij,ij->i", mesh.face_normals, radial) > normal_threshold
+    if exclude is not None:
+        facing &= ~exclude
+    idx = np.flatnonzero(facing)
+    if len(idx) == 0:
+        return []
+    eps = 1e-3 * float(np.linalg.norm(mesh.extents))
+    hit = mesh.ray.intersects_any(ray_origins=c[idx] + radial[idx] * eps, ray_directions=radial[idx])
+    return [int(f) for f in idx[~hit]]
+
+
 def boundary_points(submesh, step=0.05):
     edges = submesh.edges_sorted
     uniq, counts = np.unique(edges, axis=0, return_counts=True)

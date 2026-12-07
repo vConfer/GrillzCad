@@ -96,11 +96,19 @@ def prepare_body(teeth: trimesh.Trimesh, params: SettingParams) -> GrillBody:
         region_faces = erode_faces(teeth, region_faces, p.gap_margin, toward=labels == -1)
         field = region_field(teeth, mask, [(gum_side, p.gum_margin), (labels == -1, p.gap_margin)])
 
+    webs = []
+    if teeth_info is not None:
+        for (pa, na), (pb, nb) in teeth_info["connectors"]:
+            w = _back_web(teeth, pa, pb, p.view_direction, p.trim_axis, p.fit_gap + 0.8 * p.thickness,
+                          gum=labels == 1)
+            if w is not None:
+                webs.append(w)
+
     grill, _outer = make_grill_solid(
         teeth, thickness=p.thickness, pitch=p.voxel_pitch,
         trim_axis=p.trim_axis, trim_height=p.trim_height, crown_height=p.crown_height,
         view=p.view_direction, front_depth=p.front_depth, fit_gap=p.fit_gap,
-        region_faces=None if field is not None else region_faces, region_field=field,
+        region_faces=None if field is not None else region_faces, region_field=field, webs=webs,
     )
 
     # Front/back axis from the teeth themselves (thinnest direction). With a
@@ -118,6 +126,9 @@ def prepare_body(teeth: trimesh.Trimesh, params: SettingParams) -> GrillBody:
 
     from engine.pave_layout import front_faces
     faces, direction = front_faces(grill, p.view_direction, 0.35, axis=axis, exclude=exclude)
+    if teeth_info is not None:
+        from engine.pave_layout import arch_front_faces
+        faces = arch_front_faces(grill, p.view_direction, p.trim_axis, exclude=exclude)
     design = grill.submesh([faces], append=True) if faces else None
 
     if teeth_info is not None and teeth_info["connectors"]:
@@ -125,7 +136,8 @@ def prepare_body(teeth: trimesh.Trimesh, params: SettingParams) -> GrillBody:
         for (pa, na), (pb, nb) in teeth_info["connectors"]:
             a = np.asarray(pa) + np.asarray(na) * (p.fit_gap + p.thickness / 2)
             b = np.asarray(pb) + np.asarray(nb) * (p.fit_gap + p.thickness / 2)
-            body = body + _capsule(a, b, p.thickness * 0.6)
+            if not webs:
+                body = body + _capsule(a, b, p.thickness * 0.6)
         grill = to_trimesh(body)
 
     return GrillBody(grill, design, np.asarray(direction, float), teeth_info, labels)
@@ -267,6 +279,43 @@ def run_setting(teeth: trimesh.Trimesh, params: SettingParams) -> SettingResult:
     body = prepare_body(teeth, params)
     stones, dropped = auto_layout(body, teeth, params)
     return finish(body, teeth, stones, params, dropped)
+
+
+def _back_web(teeth, a, b, view, up, offset, gum=None, below=1.5, overlap=1.5, open_depth=3.0, gum_margin=1.0):
+    """
+    Points whose convex hull is solid metal across the back of an open gap:
+    the back surface of the teeth around the gap pushed out to the grill's
+    outer surface, from `below` mm under the bridge points to just short of
+    the lower of the two biting edges. The front of the gap stays open.
+    """
+    v = np.asarray(view, float) / np.linalg.norm(view)
+    u = np.asarray(up, float) / np.linalg.norm(up)
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ab = b - a
+    L = float(np.linalg.norm(ab))
+    ab /= L
+    mid = (a + b) / 2
+    rel = teeth.vertices - mid
+    along, depth, height = rel @ ab, rel @ v, rel @ u
+    vn = teeth.vertex_normals @ v
+    win = (np.abs(along) < L / 2 + overlap) & (np.abs(depth) < 4.0) & (height > -below) & (height < 8.0) & (vn < -0.3)
+    if not win.any():
+        return None
+    left, right = win & (along < -L / 4), win & (along > L / 4)
+    if left.sum() < 20 or right.sum() < 20:
+        return None
+    top = min(height[left].max(), height[right].max()) - 1.0
+    if gum is not None and gum.any():
+        # stay clear of the gum that fills the gap from below (the papilla)
+        g = teeth.triangles_center[gum] - mid
+        gwin = (np.abs(g @ ab) < L / 2 + overlap) & (np.abs(g @ v) < 4.0) & (g @ u < top)
+        if gwin.any():
+            win &= height > (g @ u)[gwin].max() + gum_margin
+    # the front of the gap stays open: nothing within open_depth of the front
+    band = (np.abs(along) < L / 2 + overlap) & (height > -below) & (height < top)
+    front = depth[band].max()
+    win &= (height < top) & (depth < front - open_depth)
+    return teeth.vertices[win] + teeth.vertex_normals[win] * offset
 
 
 def _capsule(a, b, radius, sections=24):
