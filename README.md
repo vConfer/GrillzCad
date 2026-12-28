@@ -2,7 +2,7 @@
 
 A 3D CAD and sculpting app for custom dental grillz. It runs on your own computer, in the browser, without accounts, subscriptions or cloud services.
 
-**Status: Phase 1 of 5.** Importing, sculpting, booleans, measuring, repair and checked export work. Tooth segmentation, automatic grill shells, fitting analysis and in-app stone setting come in later phases; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
+**Status: Phase 2 of 5.** Importing, sculpting, booleans, measuring, repair, checked export, tooth segmentation, grill shells and edge tools work. Fitting analysis and in-app stone setting come in later phases; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
 
 ## Install and start on Windows
 
@@ -36,6 +36,16 @@ A graphics card with WebGL 2 is needed, which every laptop of the last ten years
 4. For **Booleans**, select the base first, then the tool. The gold preview changes nothing until you press Apply.
 5. **Export** checks every object for holes, non-manifold edges and self-intersections before it writes the file.
 
+## From a scan to a grill
+
+1. Import the scan with *Lay the arch flat* on.
+2. **Teeth** (`T`): choose upper or lower and press *Find teeth*. Correct the result by hand: *Paint* moves a border, *Split* cuts one tooth in two, *Merge picked* joins teeth, *Turn into gum* removes one. Scan debris between teeth is counted as tooth until you paint it as gum. If a tooth is missing in the mouth, correct the numbers by hand.
+3. Pick the teeth to cover, for example *Front six*, and press *Build a grill*.
+4. **Grill** (`G`): set wall thickness, clearance and the distance above the gum line, then press *Create grill*. *Coverage*, *Edge*, *Insertion* and *Detail* hold the finer settings.
+5. Select the grill and read *Fit and wall*: thinnest wall, smallest clearance and how much the grill grips when it comes off. These are measurements of the mesh, not a promise that the metal fits.
+6. Sculpt the outside. The fitting surface is locked until you unlock it there.
+7. **Curve** (`C`) draws a line that follows the surface, for raised borders, grooves and trimming. **Cut** (`K`) cuts a drawn shape through a closed solid.
+
 Press `?` for all shortcuts. Projects are saved in `GrandCouerCAD\projects` in your user folder (`GCAD_DATA_DIR` changes that), and a recovery copy is written every 30 seconds while there are unsaved changes.
 
 Good to know:
@@ -58,7 +68,8 @@ frontend/            React, TypeScript, Three.js
 backend/             Python, FastAPI
   main.py, jobs.py     HTTP API; one worker process that can be cancelled
   protocol.py          binary mesh format, also used for .gcad project files
-  geometry/            topology, repair, distance fields, booleans (Manifold), checks
+  geometry/            topology, repair, distance fields, booleans (Manifold), checks,
+                       segmentation, shell, surface curves, offsets
   ops/                 the operations the interface can call
 engine/, editor/     earlier stone setting engine and stone editor
 ```

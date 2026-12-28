@@ -186,5 +186,5 @@ describe('sculpt kernel', () => {
     const ms = (performance.now() - t) / n
     console.log(`dab: ${ms.toFixed(2)} ms`)
     expect(ms).toBeLessThan(16)
-  })
+  }, 30_000) // building the test mesh alone can take seconds on a busy machine
 })
