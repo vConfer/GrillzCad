@@ -1,6 +1,6 @@
 import {
   Axis3d, Eraser, FoldVertical, Hand, Maximize2, MousePointer2, Move, Paintbrush, Plus, RotateCw, Ruler,
-  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask,
+  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask, ScanSearch, PanelLeftDashed,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { set, useStore, type Mode } from '../core/store'
@@ -21,6 +21,8 @@ const DENTAL: typeof TOOLS = [
   { mode: 'teeth', label: 'Teeth', key: 'T', icon: Component },
   { mode: 'grill', label: 'Grill', key: 'G', icon: Gem },
   { mode: 'curve', label: 'Curve', key: 'C', icon: Spline },
+  { mode: 'fit', label: 'Fit', key: 'J', icon: ScanSearch },
+  { mode: 'section', label: 'Section', key: 'V', icon: PanelLeftDashed },
 ]
 const BRUSH_ICONS: Record<BrushId, Icon> = {
   clay: Layers2, draw: Paintbrush, smooth: Waves, flatten: FoldVertical, inflate: Expand, deflate: Shrink, move: Axis3d,

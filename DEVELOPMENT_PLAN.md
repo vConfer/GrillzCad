@@ -6,8 +6,8 @@ Each phase ends with working, tested tools. What is done and what is known to be
 | --- | --- | --- |
 | 1 Core modeling | Viewport, import/export, transforms, scene list, sculpting, booleans, measuring, undo, projects | Done |
 | 2 Dental modeling | Tooth segmentation, boundary drawing, grill shell, clearance, edge tools, locked inner surface | Done |
-| 3 Precision fitting | Undercuts, insertion path, collision and clearance colours, thickness, relief, cross-sections | Next |
-| 4 Jewelry design | Stone placement, pavé, seat cutters, prongs, text, logos | |
+| 3 Precision fitting | Undercuts, insertion path, collision and clearance colours, thickness, relief, cross-sections | Done |
+| 4 Jewelry design | Stone placement, pavé, seat cutters, prongs, text, logos | Next |
 | 5 Manufacturing and rendering | Metal weight, casting compensation, minimum feature checks, realistic materials, photo mode, Windows installer | |
 
 ## Decisions
@@ -16,7 +16,7 @@ Each phase ends with working, tested tools. What is done and what is known to be
 - **Exact booleans with Manifold**, not approximate mesh cutting. It guarantees closed results but only accepts closed solids, so open scans get an explanation and a repair offer.
 - **Distance fields for offsets.** `backend/geometry/sdf.py` measures exact distances near the surface. Voxel remesh, clearance, wall thickness and the shell use it.
 - **Object matrices are rigid.** Scaling is written into the vertices, so a brush radius or wall thickness is always real millimetres.
-- **PyVista and VTK are not installed yet.** Nothing so far needs them and they add several hundred megabytes. They come in when a feature uses them, most likely cross-sections in Phase 3.
+- **PyVista and VTK are not installed yet.** Nothing so far needs them and they add several hundred megabytes. Cross-sections turned out faster in the browser, on the search tree that brushes already use.
 
 ## Phase 2: dental modeling (how it works)
 
@@ -27,9 +27,14 @@ Each phase ends with working, tested tools. What is done and what is known to be
 5. **Surface curves** (`geometry/curves.py`): spline points on the mesh, used for borders, grooves and trimming.
 6. **Offsets** (`geometry/offsets.py`): offset, hollow, solidify, chamfer and rounding.
 
-## Phase 3: precision fitting
+## Phase 3: precision fitting (how it works)
 
-Undercuts and insertion along an adjustable axis, collision against the scan at each step, clearance in green, yellow, red and blue, wall thickness map, local relief, section view.
+- **Clearance** (`geometry/fitting.py`): exact distance from every grill vertex to the triangles of the scan. The sign follows the direction the scan faces; past the outer border of an open scan nothing counts as inside.
+- **Way on and off**: the grill moves along the insertion direction in steps of 0.1 mm for the first 3 mm, then 0.5 mm. A coarse grid sorts out points that cannot touch; the rest is measured exactly. The depth of every vertex at every step goes to the interface, so the slider needs no further calculation.
+- **Undercuts**: the same movement, applied to the points of the teeth.
+- **Wall**: distance through the metal to the nearest surface that faces the other way.
+- **Relief**: moves the inner vertices into the metal, fades out around the area, and stops at the wall limit. For the way off it measures again and repeats.
+- **Cross-section** (`frontend/src/core/section.ts`): cut in the browser with the BVH, so it follows the slider.
 
 ## Phase 4: jewelry design
 

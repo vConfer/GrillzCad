@@ -23,7 +23,11 @@ export class MeshData {
   /** changes with every edit; used to know when saved or cached results are stale */
   version = 0
   labelVersion = 0
+  /** changes only when points move */
+  shapeVersion = 0
   private dirty: Uint8Array
+  private labelColors: BufferAttribute
+  private map: BufferAttribute | null = null
 
   constructor(readonly positions: Float32Array, readonly index: Uint32Array, p: Prepared, mask?: Float32Array, labels?: Uint8Array) {
     const n = positions.length / 3
@@ -38,7 +42,8 @@ export class MeshData {
     g.setAttribute('position', attribute(positions, 3))
     g.setAttribute('normal', attribute(this.normals, 3))
     g.setAttribute('gcMask', attribute(this.mask, 1))
-    g.setAttribute('gcLabel', attribute(this.labels, 1))
+    this.labelColors = attribute(this.labels, 1)
+    g.setAttribute('gcLabel', this.labelColors)
     g.setIndex(new BufferAttribute(index, 1))
     this.bvh = MeshBVH.deserialize(p.bvh, g, { setIndex: false })
     this.updateBounds()
@@ -72,13 +77,28 @@ export class MeshData {
       while (b < this.dirty.length && this.dirty[b]) this.dirty[b++] = 0
       const start = from * BLOCK, count = Math.min(n, b * BLOCK) - start
       for (const name of names) {
-        const a = this.geometry.getAttribute(name) as BufferAttribute
+        const a = name === 'gcLabel' ? this.labelColors : this.geometry.getAttribute(name) as BufferAttribute
         a.addUpdateRange(start * a.itemSize, count * a.itemSize)
         a.needsUpdate = true
       }
     }
     if (which === 'label') this.labelVersion++
+    if (which === 'shape') this.shapeVersion++
     this.version++
+  }
+
+  /** Colour the mesh by other codes than its labels, such as a fit map. Null goes back to the labels. */
+  showMap(codes: Uint8Array | null) {
+    const g = this.geometry
+    if (!codes && !this.map) return
+    if (codes) {
+      this.map ??= new BufferAttribute(new Uint8Array(this.vertexCount), 1).setUsage(DynamicDrawUsage)
+      ;(this.map.array as Uint8Array).set(codes)
+      this.map.needsUpdate = true
+    }
+    // both stay on the geometry, so that disposing it frees both
+    g.setAttribute('gcLabel', codes ? this.map! : this.labelColors)
+    g.setAttribute('gcSpare', codes ? this.labelColors : this.map!)
   }
 
   uploadAll() {

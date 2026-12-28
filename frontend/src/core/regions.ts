@@ -11,7 +11,7 @@ export interface ShellReport {
 }
 export type Regions =
   | { kind: 'teeth'; arch: Arch; teeth: Tooth[] }
-  | { kind: 'shell'; locked: boolean; report: ShellReport; source: string; settings: ShellSettings; direction: number[] }
+  | { kind: 'shell'; locked: boolean; report: ShellReport | null; source: string; settings: ShellSettings | null; direction: number[] }
 
 export const INNER = 1
 export const MAX_LABEL = 250

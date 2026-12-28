@@ -149,10 +149,11 @@ export function GrillReport() {
   return (
     <Section id="fit" title="Fit and wall">
       <Toggle label="Lock the fitting surface" checked={locked} onChange={(v) => setFitLock(o.id, v)} title="Brushes leave the inside alone (blue while sculpting)" />
-      <Values r={r} settings={settings} />
-      {edited && <p className="hint">Measured when the grill was built. The outside was changed since.</p>}
-      <p className="hint">Comes off {Math.abs(settings.tilt_front) < 0.05 && Math.abs(settings.tilt_side) < 0.05 ? 'straight up' : `tilted ${mm(settings.tilt_front, 1)}° to the front and ${mm(settings.tilt_side, 1)}° to the side`}.
-        These are measurements of the scan, not a promise that the metal fits.</p>
+      {r && settings ? <Values r={r} settings={settings} /> : <p className="hint">The inside was changed or came from another program. The fit check measures it.</p>}
+      {edited && r && <p className="hint">Measured when the grill was built. The outside was changed since.</p>}
+      <div className="buttons"><button onClick={() => set({ mode: 'fit', preview: null })}>Go to Fit</button></div>
+      {settings && <p className="hint">Comes off {Math.abs(settings.tilt_front) < 0.05 && Math.abs(settings.tilt_side) < 0.05 ? 'straight up' : `tilted ${mm(settings.tilt_front, 1)}° to the front and ${mm(settings.tilt_side, 1)}° to the side`}.
+        These are measurements of the scan, not a promise that the metal fits.</p>}
     </Section>
   )
 }

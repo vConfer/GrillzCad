@@ -2,7 +2,7 @@
 
 A 3D CAD and sculpting app for custom dental grillz. It runs on your own computer, in the browser, without accounts, subscriptions or cloud services.
 
-**Status: Phase 2 of 5.** Importing, sculpting, booleans, measuring, repair, checked export, tooth segmentation, grill shells and edge tools work. Fitting analysis and in-app stone setting come in later phases; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
+**Status: Phase 3 of 5.** Importing, sculpting, booleans, measuring, repair, checked export, tooth segmentation, grill shells, edge tools, fit checks and cross-sections work. In-app stone setting comes next; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
 
 ## Install and start on Windows
 
@@ -46,6 +46,19 @@ A graphics card with WebGL 2 is needed, which every laptop of the last ten years
 6. Sculpt the outside. The fitting surface is locked until you unlock it there.
 7. **Curve** (`C`) draws a line that follows the surface, for raised borders, grooves and trimming. **Cut** (`K`) cuts a drawn shape through a closed solid.
 
+## Check the fit
+
+1. **Fit** (`J`): press *Check the fit*. The app picks the grill and its scan; both can be changed.
+2. *Clearance* colours the inside: green is within your range, yellow too tight, red inside a tooth, blue loose. Blue is normal where an undercut was filled.
+3. *Wall* shows where the metal is thinner than your limit. The rounded edge is left out.
+4. *On and off* takes the grill off along the arrow. The slider shows where it grips or collides at every height. Change the tilt and check again to try another direction; *Map undercuts* shows the undercuts on the teeth themselves.
+5. *Make room inside* moves the fitting surface into the metal: a painted area, the whole inside, only the tight spots, or only what grips on the way off. It never goes below your thinnest wall.
+6. **Section** (`V`): choose a tooth or click the model to cut through it. Click two points in the drawing to measure.
+
+The ranges are under *Limits*. A grill made in another program, such as Nomad Sculpt, works too: import it with *Match first import*, choose it in the Fit panel and press *Find the fitting surface*.
+
+The fit check compares two digital shapes. Scanning, printing, casting and polishing all add their own errors, so always try on a printed piece before you cast.
+
 Press `?` for all shortcuts. Projects are saved in `GrandCouerCAD\projects` in your user folder (`GCAD_DATA_DIR` changes that), and a recovery copy is written every 30 seconds while there are unsaved changes.
 
 Good to know:
@@ -69,7 +82,7 @@ backend/             Python, FastAPI
   main.py, jobs.py     HTTP API; one worker process that can be cancelled
   protocol.py          binary mesh format, also used for .gcad project files
   geometry/            topology, repair, distance fields, booleans (Manifold), checks,
-                       segmentation, shell, surface curves, offsets
+                       segmentation, shell, surface curves, offsets, fitting
   ops/                 the operations the interface can call
 engine/, editor/     earlier stone setting engine and stone editor
 ```

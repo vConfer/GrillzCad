@@ -3,6 +3,7 @@ import { subscribeWithSelector } from 'zustand/middleware'
 import { BRUSHES, brushDefaults, type BrushId, type BrushSettings } from '../sculpt/brushes'
 import type { StrokeRecord, SymmetryAxes } from '../sculpt/kernel'
 import type { ExportReport, MeshReport } from './api'
+import type { FitResult, UndercutResult } from './fit'
 import type { MaterialId } from './materials'
 import type { MeshData } from './meshData'
 import { DEFAULT_SHELL, type Arch, type Numbering, type Regions, type ShellSettings } from './regions'
@@ -23,7 +24,7 @@ export interface SceneObject {
   regions: Regions | null
 }
 
-export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut'
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section'
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
 
 export interface TeethTool {
@@ -40,6 +41,28 @@ export interface CurveTool {
 /** Shape drawn on the screen: points in view units, and two planes across the view (origin, x, y) in world space. */
 export interface Outline { points: [number, number][]; near: number[]; far: number[] }
 export interface CutTool { shape: 'lasso' | 'polygon' | 'rectangle' | 'ellipse'; keep: 'outside' | 'inside' | 'both' }
+
+export interface FitTool {
+  /** chosen objects; null picks the obvious ones */
+  grill: string | null; scan: string | null
+  tilt_front: number; tilt_side: number
+  /** grill the direction was taken from */
+  of: string | null
+  show: 'clearance' | 'wall' | 'path' | 'undercut' | 'none'
+  /** clearance range in mm that counts as right */
+  low: number; high: number
+  /** thinnest wall and largest grip in mm that are accepted */
+  wall: number; grip: number
+  /** mm that the grill is lifted off the teeth in the view */
+  lift: number
+  hideScan: boolean
+  paint: boolean; radius: number; relief: number
+}
+export interface SectionTool {
+  kind: 'upright' | 'flat'; angle: number; at: [number, number, number]
+  /** hide one side of the plane in the 3D view */
+  clip: boolean; flip: boolean
+}
 
 export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number] }
 export interface Preview { meshes: MeshData[]; matrix: number[]; hidden: string[]; key: string; volumeBefore: number | null }
@@ -97,6 +120,10 @@ interface State {
   curveTool: CurveTool
   outline: Outline | null
   cut: CutTool
+  fit: FitTool
+  fitResult: FitResult | null
+  undercutResult: UndercutResult | null
+  section: SectionTool
   measurements: Measurement[]
   measureSnap: boolean
   preview: Preview | null
@@ -126,6 +153,9 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
   teeth: { arch: 'upper', sensitivity: 0.5, numbering: 'fdi', tool: 'select', radius: 1.5, paint: 'tooth', selected: [], of: null },
   shell: DEFAULT_SHELL, curve: null, outline: null, cut: { shape: 'lasso', keep: 'outside' },
   curveTool: { width: 0.5, height: 0.3, profile: 'flat', place: 'centre', rounding: 0.1, depth: 1.5 },
+  fit: { grill: null, scan: null, tilt_front: 0, tilt_side: 0, of: null, show: 'clearance', low: 0.03, high: 0.15, wall: 0.5, grip: 0.12, lift: 0,
+    hideScan: false, paint: false, radius: 1.2, relief: 0.05 },
+  fitResult: null, undercutResult: null, section: { kind: 'upright', angle: 0, at: [0, 0, 0], clip: true, flip: false },
   measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
   job: null, toasts: [], dialog: null, panels: { right: true, left: true }, history: { past: [], future: [] },
 })))

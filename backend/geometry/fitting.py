@@ -103,7 +103,7 @@ def sweep(p, scan: Scan, u, lifts, progress=lambda x, m="": None) -> Path:
     # A coarse grid of distances tells which points can touch at all; only those are measured exactly.
     lo, hi = p.min(axis=0), p.max(axis=0)
     lo, hi = np.minimum(lo, lo + u * lifts[-1]) - 0.5, np.maximum(hi, hi + u * lifts[-1]) + 0.5
-    pitch = max(0.3, (np.prod(hi - lo) / 1_200_000) ** (1 / 3))
+    pitch = max(0.4, (np.prod(hi - lo) / 400_000) ** (1 / 3))
     axes = [np.arange(a, b + pitch, pitch) for a, b in zip(lo, hi)]
     nodes = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
     grid = scan.query(nodes)[0].reshape([len(a) for a in axes])
@@ -111,7 +111,7 @@ def sweep(p, scan: Scan, u, lifts, progress=lambda x, m="": None) -> Path:
     for i, s in enumerate(lifts):
         q = p + s * u
         rough = ndimage.map_coordinates(grid, ((q - lo) / pitch).T, order=1, mode="nearest")
-        near = np.flatnonzero(rough < 0.6 * pitch)
+        near = np.flatnonzero(rough < 0.5 * pitch)
         if len(near):
             d = -scan.query(q[near])[0]
             depth[i, near] = np.where(d > NOISE, d, 0)
@@ -152,11 +152,30 @@ def find_inner(gv, gf, scan: Scan, reach=2.5):
         part = topology.face_components(gf[fi])
         size = np.bincount(part, np.linalg.norm(topology.face_normals(surf.v, gf[fi]), axis=1) / 2)
         out[gf[fi[size[part] > max(1.0, 0.02 * size.max())]]] = INNER
+    # the rim: next to the edge of the inside, but not the outside of a thin wall
+    is_in = out == INNER
+    crosses = is_in[surf.i] != is_in[surf.j]
+    line = np.unique(np.r_[surf.i[crosses], surf.j[crosses]])
+    line = line[is_in[line]]
+    rest = np.flatnonzero(~is_in)
+    if len(line) and len(rest):
+        d, k = cKDTree(surf.v[line]).query(surf.v[rest], distance_upper_bound=0.4, workers=-1)
+        ok = np.isfinite(d)
+        rest, k = rest[ok], line[k[ok]]
+        out[rest[np.einsum("ij,ij->i", surf.n[rest], _own_normals(surf, is_in)[k]) > -0.5]] = RIM
     return out
 
 
+def edge_band(v, labels, width=0.5):
+    """The rim and what lies next to it. It is rounded on purpose, so its thickness says nothing about the wall."""
+    rim = labels == RIM
+    if not rim.any():
+        return rim
+    return rim | np.isfinite(cKDTree(v[rim]).query(v, distance_upper_bound=width, workers=-1)[0])
+
+
 # ---- wall ----------------------------------------------------------------------------------------
-def _directions(n=90):
+def _directions(n=40):
     k = np.arange(n) + 0.5
     z, a = 1 - 2 * k / n, np.pi * (1 + 5 ** 0.5) * k
     r = np.sqrt(1 - z * z)
@@ -175,6 +194,7 @@ def wall_thickness(v, f, labels=None, reach=6.0, progress=lambda x, m="": None):
     fn = topology.face_normals(v, f)
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-15)
     pts, face = sdf.sample_surface(v, f, 0.25)
+    pn = fn[face].astype(np.float32)
     out = np.full(len(v), float(reach))
     inside = labels == INNER if labels is not None and (labels == INNER).any() else None
     # which surface may lie opposite: for points of the outside or the rim the inside, for points of the inside the outside
@@ -187,7 +207,7 @@ def wall_thickness(v, f, labels=None, reach=6.0, progress=lambda x, m="": None):
     for b in range(len(dirs) * sides):
         idx = order[at[b]:at[b + 1]]
         if b % sides == 0:
-            opposed = fn[face] @ dirs[b // sides] < -0.62
+            opposed = pn @ dirs[b // sides].astype(np.float32) < -0.55
         cand = np.flatnonzero(opposed & facing[b % sides][face]) if len(idx) else idx
         if len(idx) == 0 or len(cand) == 0:
             continue
@@ -197,7 +217,7 @@ def wall_thickness(v, f, labels=None, reach=6.0, progress=lambda x, m="": None):
         for deeper in (0.0, 0.4, 0.8, 1.6, 3.0):
             if not len(idx):
                 break
-            nn = tree.query(v[idx] - deeper * n[idx], k=m, workers=-1, distance_upper_bound=reach)[1].reshape(len(idx), m)
+            nn = tree.query(v[idx] - deeper * n[idx], k=m, workers=-1 if len(idx) > 3000 else 1, distance_upper_bound=reach)[1].reshape(len(idx), m)
             best = np.full(len(idx), np.inf)
             for c in range(m):
                 ok = np.flatnonzero(nn[:, c] < len(cand))

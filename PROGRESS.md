@@ -43,6 +43,22 @@ Automated tests: `backend/tests` (geometry against known answers, API, cancellin
 
 Measured on the same real scan (upper arch, 1.22 million triangles): 14 teeth found, also when the scan is tilted. A grill over the front six teeth is one closed piece, wall at least 0.80 mm for a setting of 0.80 mm, clearance typically 0.05 mm for a setting of 0.05 mm and 0.01 mm at the tightest point. Finding teeth takes about 7 s and building the grill about 40 s.
 
+## Phase 3: precision fitting (done)
+
+| Area | Working |
+| --- | --- |
+| Clearance | Green, yellow, red, blue map with your own range; smallest and typical value, share of each colour, overlap |
+| Way on and off | Adjustable or automatic direction, slider and animation, collision depth at every height |
+| Undercuts | Map on the teeth under the grill |
+| Wall | Thickness map, thinnest spot, area under the limit |
+| Relief | Painted area, whole inside, tight spots, or what grips on the way off; keeps a minimum wall |
+| Cross-section | Through a tooth, a clicked point, or any upright or flat plane; opens the 3D view; two-point measuring in the drawing |
+| Grills from other programs | Fitting surface is found automatically, then everything above works |
+
+On the real scan with a grill over the front six teeth: 98 % of the inside within 0.03 to 0.15 mm, nothing inside a tooth, thinnest wall 0.75 mm away from the edge, and a grip of at most 0.09 mm on the way off. The whole check takes about 20 s.
+
+Checked against shapes with known answers: clearance and overlap within 0.01 mm, grip within 0.012 mm, wall within 0.03 mm.
+
 ## Known limits
 
 - Drawing speed has been tested with software rendering only, not on a real laptop graphics card.
@@ -58,10 +74,14 @@ Measured on the same real scan (upper arch, 1.22 million triangles): 14 teeth fo
 - Debris between teeth is counted as tooth. On the real scan the blob in the gap between the front teeth becomes part of the grill until it is painted as gum.
 - Tooth numbers count from the middle. A missing tooth is not noticed, so correct the numbers by hand. The back edge of the last molars is the least certain border.
 - The smallest clearance is below the setting in sharp creases, because of the size of the grid. A finer *Detail* reduces this.
-- The fit report describes the grill when it was made. Sculpting the outside can thin the wall, and moving the grill away from the scan makes the numbers meaningless.
+- The report under the object describes the grill when it was made. After sculpting or moving it, use *Check the fit* for current numbers.
+- The fit check measures at the points of the grill. On a very coarse imported grill a tooth can poke through between points; remesh it first.
+- The way off is one straight line without turning, and metal and teeth count as rigid. Real grills are often put on with a slight turn.
+- The wall map ignores the rounded edge, about 0.5 mm wide.
+- Between the 0.5 mm steps after the first 3 mm of the way off, a short collision can be missed.
 - Curves for borders and trimming, and drawn cuts, need a closed solid for clean results. On an open scan a cut follows the triangles.
 - Nothing here has been checked against a cast piece. Test fitting is still necessary.
 
 ## Next
 
-Phase 3, precision fitting; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
+Phase 4, jewelry design: stones, seats, prongs, text and logos; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).

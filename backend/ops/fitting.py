@@ -48,6 +48,7 @@ def fit_check(ctx, meta, arrays):
     wall       mm of metal at every grill vertex
     depth      one row per lift: how deep each vertex is inside a tooth, in steps of DEPTH_UNIT
     lifts      mm along the insertion direction for every row
+    edge       1 along the rounded edge, where the wall does not count
     """
     _, gv, gf, labels, sv, sf = _pair(meta, arrays)
     _need_inner(labels)
@@ -67,7 +68,7 @@ def fit_check(ctx, meta, arrays):
     return {"direction": [float(x) for x in u], "depth_unit": DEPTH_UNIT, "volume": abs(topology.volume(gv, gf))}, {
         "clearance": clearance.astype(np.float32), "wall": wall.astype(np.float32),
         "depth": np.minimum(np.ceil(path.depth / DEPTH_UNIT - 1e-3), 255).astype(np.uint8).reshape(-1),
-        "lifts": path.lifts.astype(np.float32),
+        "lifts": path.lifts.astype(np.float32), "edge": fitting.edge_band(gv, labels).astype(np.uint8),
     }
 
 

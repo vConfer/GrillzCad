@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper,
+  ACESFilmicToneMapping, AmbientLight, ArrowHelper, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper,
   Group, LineBasicMaterial, LineLoop, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Object3D, Plane, PlaneGeometry,
   PMREMGenerator, Points, PointsMaterial, Quaternion, Ray, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, FrontSide,
   type MeshStandardMaterial,
@@ -9,7 +9,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { newId, transformObjects, worldBox, type MeshObject } from '../core/actions'
 import { curvePoints, editCurve, finishLabels, freeLabel, pick as pickTeeth, pickedTeeth, renumbered, splitTooth, teethOf } from '../core/dental'
 import { INNER, labelColor, labelSpots, toothName } from '../core/regions'
+import { currentFit, currentUndercut, FIT_COLORS, fitDirection, fitPair, fitTint, liftMatrix, undercutTint } from '../core/fit'
 import type { MeshData } from '../core/meshData'
+import { capTriangles, outlinesOf, planeOf } from '../core/section'
 import {
   activeMesh, commitStroke, get, isLocked, isVisible, objectById, selectedMeshes, set, toast, useStore, type SceneObject,
 } from '../core/store'
@@ -17,7 +19,7 @@ import { BRUSH_INFO, type BrushId, type BrushSettings } from '../sculpt/brushes'
 import { kernelFor } from '../sculpt/kernels'
 import type { SculptKernel, SymmetryAxes } from '../sculpt/kernel'
 import { CameraController } from './CameraController'
-import { createMaterial, setPalette } from './material'
+import { BACK, BACK_NEUTRAL, createMaterial, setPalette } from './material'
 
 const ACCENT = 0xd9b36c
 const FRAME_BUDGET_MS = 18
@@ -55,6 +57,9 @@ export class Viewport {
   private slicePlane: Mesh
   private measureLines = new Group()
   private curveLines = new Group()
+  private fitLines = new Group()
+  private sectionLines = new Group()
+  private sectionCaps = new Group()
   /** curve point being dragged */
   private curveDrag: { index: number; points: [number, number, number][] } | null = null
   /** outline or line being drawn, in canvas pixels */
@@ -77,12 +82,13 @@ export class Viewport {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.autoClear = false
+    this.renderer.localClippingEnabled = true
     this.controls = new CameraController(() => this.invalidate())
 
     const pmrem = new PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture
     pmrem.dispose()
-    this.scene.add(this.key, this.key.target, new AmbientLight(0xffffff, 0.15), this.grid, this.previewGroup, this.measureLines)
+    this.scene.add(this.key, this.key.target, new AmbientLight(0xffffff, 0.15), this.grid, this.previewGroup, this.measureLines, this.sectionCaps)
 
     const fine = new GridHelper(100, 100, 0x3a3e44, 0x3a3e44), coarse = new GridHelper(100, 10, 0x6b7078, 0x4c5057)
     for (const g of [fine, coarse]) {
@@ -116,7 +122,7 @@ export class Viewport {
     this.gizmo = new TransformControls(this.controls.camera, canvas)
     this.gizmo.setSize(0.9)
     this.scene.add(this.pivot)
-    this.overlay.add(this.gizmo.getHelper(), this.curveLines)
+    this.overlay.add(this.gizmo.getHelper(), this.curveLines, this.fitLines, this.sectionLines)
     this.gizmo.addEventListener('change', () => this.invalidate())
     this.gizmo.addEventListener('objectChange', () => this.dragSelection())
     this.gizmo.addEventListener('mouseDown', () => { this.pivot.updateMatrixWorld(); this.pivotStart.copy(this.pivot.matrixWorld) })
@@ -131,11 +137,13 @@ export class Viewport {
     watch((s) => s.objects, () => { this.syncObjects(); this.syncTools() })
     watch((s) => s.preview, () => { this.syncPreview(); this.syncObjects() })
     for (const pick of [(s: any) => s.selection, (s: any) => s.mode, (s: any) => s.gizmoSpace, (s: any) => s.snap,
-      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth]) {
+      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth, (s: any) => s.fit]) {
       watch(pick, () => this.syncTools())
     }
     watch((s) => s.measurements, () => this.syncMeasurements())
-    for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.teeth, (s: any) => s.selection]) watch(pick, () => this.syncRegions())
+    for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.teeth, (s: any) => s.selection, (s: any) => s.fit,
+      (s: any) => s.fitResult, (s: any) => s.undercutResult, (s: any) => s.revision]) watch(pick, () => { this.syncRegions(); this.syncFit() })
+    for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.section, (s: any) => s.revision]) watch(pick, () => this.syncSection())
     for (const pick of [(s: any) => s.curve, (s: any) => s.objects, (s: any) => s.mode]) watch(pick, () => this.syncCurve())
     watch((s) => s.outline, () => { if (!get().outline && this.sketch?.done) this.sketch = null; this.invalidate() })
     watch((s) => s.cut.shape, () => { this.sketch = null; this.invalidate() })
@@ -204,7 +212,7 @@ export class Viewport {
 
   /** PNG of the current view without helpers. */
   screenshot(): Promise<Blob | null> {
-    const helpers = [this.grid, this.measureLines, this.curveLines, ...this.symmetryPlanes, this.slicePlane]
+    const helpers = [this.grid, this.measureLines, this.curveLines, this.fitLines, this.sectionLines, ...this.symmetryPlanes, this.slicePlane]
     const was = helpers.map((h) => h.visible)
     helpers.forEach((h) => (h.visible = false))
     this.renderer.clear()
@@ -217,7 +225,7 @@ export class Viewport {
 
   // ---- scene sync ------------------------------------------------------------------
   private syncObjects() {
-    const { objects, preview } = get()
+    const { objects } = get()
     const live = new Set<string>()
     for (const o of objects) {
       if (!o.mesh) continue
@@ -242,9 +250,7 @@ export class Viewport {
         s.node.userData.material = o.material
       }
       if (s.node.material.flatShading !== o.flat) { s.node.material.flatShading = o.flat; s.node.material.needsUpdate = true }
-      s.node.matrix.fromArray(o.matrix)
-      s.node.matrixWorldNeedsUpdate = true
-      s.node.visible = isVisible(objects, o) && !preview?.hidden.includes(o.id)
+      this.placeNode(o, s.node)
     }
     for (const [id, s] of this.shown) {
       if (live.has(id)) continue
@@ -258,6 +264,19 @@ export class Viewport {
     if (live.size && !this.framed) { this.framed = true; this.focus(true) }
     if (!live.size) this.framed = false
     this.invalidate()
+  }
+
+  /** Position and visibility of an object, including what the fit view changes for looking only. */
+  private placeNode(o: SceneObject, node: Object3D) {
+    const { objects, preview, mode, fit } = get(), pair = mode === 'fit' ? fitPair() : null
+    node.matrix.copy(this.matrixOf(o))
+    node.matrixWorldNeedsUpdate = true
+    node.visible = isVisible(objects, o) && !preview?.hidden.includes(o.id) && !(pair && fit.hideScan && pair.grill && pair.scan?.id === o.id) &&
+      !(pair?.grill?.id === o.id && fit.show === 'undercut' && currentUndercut())
+  }
+  private matrixOf(o: SceneObject) {
+    const m = new Matrix4().fromArray(o.matrix), { mode, fit } = get(), r = mode === 'fit' && fit.lift ? currentFit() : null
+    return r && r.grill.id === o.id ? m.premultiply(liftMatrix(r, fit.lift)) : m
   }
 
   private updateSceneRadius() {
@@ -331,7 +350,7 @@ export class Viewport {
     } else if (!usable) this.gizmo.detach()
 
     // ---- selection box
-    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut'].includes(s.mode) && !s.preview
+    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut', 'fit', 'section'].includes(s.mode) && !s.preview
     if (this.box.visible) {
       const pts: number[] = []
       for (const o of sel) if (isVisible(s.objects, o)) corners(o.mesh.geometry.boundingBox!, new Matrix4().fromArray(o.matrix), pts)
@@ -360,7 +379,7 @@ export class Viewport {
     }
     if (s.mode !== 'cut' && s.mode !== 'teeth') this.sketch = null
     if (s.mode !== 'measure') { this.pendingPoint = this.hoverPoint = null; this.syncMeasurements() }
-    this.canvas.style.cursor = s.mode === 'measure' || s.mode === 'cut' || s.mode === 'curve' || (s.mode === 'teeth' && s.teeth.tool === 'split') ? 'crosshair' : 'default'
+    this.canvas.style.cursor = s.mode === 'measure' || s.mode === 'cut' || s.mode === 'curve' || s.mode === 'section' || (s.mode === 'teeth' && s.teeth.tool === 'split') ? 'crosshair' : 'default'
     this.cursorStale = true
     this.invalidate()
   }
@@ -415,14 +434,21 @@ export class Viewport {
   }
 
   private pick(x: number, y: number, only?: string): Hit | null {
-    const ray = this.rayAt(x, y).clone(), { objects } = get()
+    const ray = this.rayAt(x, y).clone(), { objects } = get(), eye = ray.origin.clone()
+    const cut = this.clipPlane()
+    if (cut && cut.distanceToPoint(ray.origin) < 0) { // start where the view opens into the kept half
+      const at = ray.intersectPlane(cut, new Vector3())
+      if (!at) return null
+      ray.origin.copy(at)
+    }
     let best: Hit | null = null
     for (const o of objects) {
       if (!o.mesh || (only && o.id !== only) || !this.shown.get(o.id)?.node.visible) continue
-      const m = new Matrix4().fromArray(o.matrix)
+      const m = this.matrixOf(o)
       const h = this.cast(o.mesh, ray.clone().applyMatrix4(m.clone().invert()))
       if (!h) continue
-      const point = h.point.applyMatrix4(m), distance = point.distanceTo(ray.origin)
+      const point = h.point.applyMatrix4(m), distance = point.distanceTo(eye)
+      if (cut && cut.distanceToPoint(point) < -1e-6) continue
       if (!best || distance < best.distance) {
         best = { object: o as Hit['object'], point, normal: h.normal.transformDirection(m), face: h.face, distance }
       }
@@ -486,7 +512,7 @@ export class Viewport {
     if (e.button === 2 || e.altKey) return void start('orbit')
     if (e.button !== 0) return
     const { mode, teeth, cut } = get()
-    if (mode === 'sculpt' && !get().job && this.startStroke(e)) return void start('stroke')
+    if ((mode === 'sculpt' || (mode === 'fit' && get().fit.paint)) && !get().job && this.startStroke(e)) return void start('stroke')
     if (mode === 'teeth' && teeth.tool === 'paint' && !get().job && this.startPaint(e)) return void start('stroke')
     if ((mode === 'teeth' && teeth.tool === 'split') || (mode === 'cut' && cut.shape !== 'polygon')) {
       this.sketch = { points: [this.local(e)], done: false }
@@ -559,6 +585,7 @@ export class Viewport {
     if (get().preview) return
     if (mode === 'curve' && h) return this.addCurvePoint(h)
     if (mode === 'teeth' && h && this.pickTooth(h)) return
+    if (mode === 'section') { if (h) this.sectionAt(h); return }
     const many = e.shiftKey || e.ctrlKey || e.metaKey || mode === 'boolean'
     if (!h) { if (!many && ['select', 'translate', 'rotate', 'scale'].includes(mode)) set({ selection: [] }); return }
     const id = h.object.id
@@ -590,14 +617,15 @@ export class Viewport {
     if (!h) return false
     if (!active || h.object.id !== active.id) return false // a click selects the other object
     if (isLocked(s.objects, active)) { toast('info', `'${active.name}' is locked.`); return false }
-    const brush: BrushId = e.shiftKey && s.brush !== 'smooth' && s.brush !== 'mask' ? 'smooth' : s.brush
-    const settings = brush === s.brush ? s.brushes[brush] : { ...s.brushes[brush], radius: s.brushes[s.brush].radius }
+    const relief = s.mode === 'fit'
+    const brush: BrushId = relief ? 'mask' : e.shiftKey && s.brush !== 'smooth' && s.brush !== 'mask' ? 'smooth' : s.brush
+    const settings = relief ? { ...s.brushes.mask, radius: s.fit.radius, intensity: 1, invert: false, frontOnly: true } : brush === s.brush ? s.brushes[brush] : { ...s.brushes[brush], radius: s.brushes[s.brush].radius }
     const toLocal = new Matrix4().fromArray(active.matrix).invert()
     const first = sample(e), kernel = kernelFor(active.mesh)
     kernel.begin(brush)
     kernel.guard = active.regions?.kind === 'shell' && active.regions.locked ? INNER : 0
     this.stroke = {
-      id: active.id, mesh: active.mesh, kernel, brush, settings, symmetry: s.symmetry,
+      id: active.id, mesh: active.mesh, kernel, brush, settings, symmetry: relief ? [false, false, false] : s.symmetry,
       invert: settings.invert !== (e.ctrlKey || e.metaKey), toLocal, queue: [first], last: first, ended: false,
       anchor: h.point.clone(), previous: h.point.clone(), normal: h.normal,
       plane: new Plane().setFromNormalAndCoplanarPoint(this.controls.forward(), h.point),
@@ -694,7 +722,7 @@ export class Viewport {
     this.cursor.visible = false
     const h = this.hover
     const free = h && !(this.gesture && this.gesture.kind !== 'stroke') && !this.gizmo.dragging
-    if (free && (s.mode === 'sculpt' || (s.mode === 'teeth' && s.teeth.tool === 'paint')) && h.type !== 'touch') {
+    if (free && (s.mode === 'sculpt' || (s.mode === 'fit' && s.fit.paint) || (s.mode === 'teeth' && s.teeth.tool === 'paint')) && h.type !== 'touch') {
       const active = activeMesh(s)
       const hit = active && this.pick(h.x, h.y, active.id)
       const drag = this.stroke && BRUSH_INFO[this.stroke.brush].drag
@@ -702,7 +730,7 @@ export class Viewport {
         const p = drag ? this.stroke!.previous : hit!.point, n = drag ? this.stroke!.normal : hit!.normal
         this.cursor.position.copy(p).addScaledVector(n, 0.01)
         this.cursor.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n)
-        this.cursor.scale.setScalar(s.mode === 'teeth' ? s.teeth.radius : s.brushes[s.brush].radius)
+        this.cursor.scale.setScalar(s.mode === 'fit' ? s.fit.radius : s.mode === 'teeth' ? s.teeth.radius : s.brushes[s.brush].radius)
         ;(this.cursor.material as LineBasicMaterial).color.set(isLocked(s.objects, active!) ? 0xe5705f : 0xffffff)
         this.cursor.visible = true
       }
@@ -719,19 +747,82 @@ export class Viewport {
   /** Tint labelled areas: teeth while working on them, the fitting surface of a grill while it can be edited. */
   private syncRegions() {
     const s = get(), dental = s.mode === 'teeth' || s.mode === 'grill'
+    const fit = s.mode === 'fit' ? currentFit() : null, under = s.mode === 'fit' && s.fit.show === 'undercut' ? currentUndercut() : null
     for (const o of s.objects) {
       const node = this.shown.get(o.id)?.node
       if (!node) continue
+      const map = fit?.grill.id === o.id ? fitTint(fit, s.fit) : under?.scan.id === o.id ? undercutTint(under, s.fit, o.mesh!.labels) : null
+      o.mesh!.showMap(map)
+      if (map) { setPalette(node.material, FIT_COLORS); continue }
       const entries: number[][] = []
       if (o.regions?.kind === 'teeth' && (dental || s.mode === 'curve')) {
         const picked = pickedTeeth(o, s.teeth)
         for (const t of o.regions.teeth) entries.push([t.label, ...labelColor(t.label), picked.includes(t.label) ? 0.95 : 0.4])
-      } else if (o.regions?.kind === 'shell' && (dental || s.mode === 'sculpt')) {
+      } else if (o.regions?.kind === 'shell' && (dental || s.mode === 'sculpt' || s.mode === 'fit')) {
         entries.push([INNER, ...(o.regions.locked ? [0.35, 0.55, 0.85] : [0.85, 0.6, 0.3]), 0.75])
       }
       setPalette(node.material, entries)
     }
     this.invalidate()
+  }
+
+  // ---- fit and section ------------------------------------------------------------------------------
+  /** Where the grill stands on its way off, the hidden scan, and an arrow along the insertion direction. */
+  private syncFit() {
+    const s = get()
+    for (const o of s.objects) { const n = this.shown.get(o.id)?.node; if (n && !this.gizmo.dragging) this.placeNode(o, n) }
+    for (const c of [...this.fitLines.children] as ArrowHelper[]) { c.removeFromParent(); c.dispose() }
+    this.invalidate()
+    if (s.mode !== 'fit') return
+    const { grill, scan } = fitPair(s), on = grill ?? scan
+    if (!on || !isVisible(s.objects, on)) return
+    const b = worldBox([on]), u = new Vector3(...fitDirection(s.fit)), from = b.center.clone().setY(b.max.y)
+    this.fitLines.add(new ArrowHelper(u, from.addScaledVector(u, 2), 12, ACCENT, 3, 1.8))
+  }
+
+  /** The half that stays visible, while a section hides the other one. */
+  private clipPlane(): Plane | null {
+    const { mode, section } = get()
+    if (mode !== 'section' || !section.clip) return null
+    const p = planeOf(section)
+    return new Plane().setFromNormalAndCoplanarPoint(section.flip ? p.normal.negate() : p.normal, p.origin)
+  }
+  private syncSection() {
+    for (const g of [this.sectionLines, this.sectionCaps]) for (const c of [...g.children] as Mesh[]) {
+      c.removeFromParent()
+      c.geometry.dispose()
+      ;(c.material as MeshBasicMaterial).dispose()
+    }
+    const s = get(), clip = this.clipPlane()
+    for (const { node } of this.shown.values()) {
+      node.material.clippingPlanes = clip ? [clip] : null
+      ;(node.material.userData.back.value as Color).copy(clip ? BACK_NEUTRAL : BACK)
+      const wire = node.userData.wire as Mesh<BufferGeometry, MeshBasicMaterial> | undefined
+      if (wire) wire.material.clippingPlanes = clip ? [clip] : null
+    }
+    this.invalidate()
+    if (s.mode !== 'section') return
+    const plane = planeOf(s.section), v = new Vector3()
+    for (const o of s.objects) {
+      if (!o.mesh || !isVisible(s.objects, o)) continue
+      const lines = outlinesOf(o as MeshObject, s.section), seg: number[] = []
+      for (const { points: p, closed } of lines) for (let i = closed ? 0 : 1; i < p.length; i++) for (const q of [p[(i + p.length - 1) % p.length], p[i]]) {
+        v.copy(plane.origin).addScaledVector(plane.right, q[0]).addScaledVector(plane.up, q[1])
+        seg.push(v.x, v.y, v.z)
+      }
+      if (!seg.length) continue
+      const geometry = (a: number[]) => new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(a), 3))
+      const scan = o.regions?.kind === 'teeth'
+      this.sectionLines.add(new LineSegments(geometry(seg), new LineBasicMaterial({ color: scan ? 0xf2efe6 : ACCENT, depthTest: false, transparent: true })))
+      const cap = clip && !o.mesh.border.includes(1) ? capTriangles(lines, plane) : []
+      if (cap.length) this.sectionCaps.add(new Mesh(geometry(cap), new MeshBasicMaterial({ color: scan ? 0xb9b3a4 : 0xb98a3a, side: DoubleSide })))
+    }
+  }
+  /** Put the section through a clicked point; an upright one runs from the front to the back of the tooth there. */
+  private sectionAt(h: Hit) {
+    const { section } = get(), flat = Math.hypot(h.normal.x, h.normal.z)
+    const angle = section.kind === 'upright' && flat > 0.3 ? (Math.atan2(h.normal.x, h.normal.z) * 180) / Math.PI : section.angle
+    set({ section: { ...section, angle: Math.round(((angle % 180) + 180) % 180 * 10) / 10, at: h.point.toArray() } })
   }
 
   private labelAt(h: Hit) {

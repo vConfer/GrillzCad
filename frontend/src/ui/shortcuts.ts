@@ -6,7 +6,7 @@ import { chooseFile, toggleFullscreen } from './TopBar'
 import { lookFrom, type ViewName } from './ViewCube'
 
 const MODES: Record<string, Mode> = { q: 'select', w: 'translate', e: 'rotate', r: 'scale', s: 'sculpt', m: 'measure', b: 'boolean', x: 'slice',
-  t: 'teeth', g: 'grill', c: 'curve', k: 'cut' }
+  t: 'teeth', g: 'grill', c: 'curve', k: 'cut', j: 'fit', v: 'section' }
 const SIDES: ViewName[] = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom']
 
 export function onKey(e: KeyboardEvent) {
@@ -37,6 +37,10 @@ export function onKey(e: KeyboardEvent) {
       if (get().mode === 'teeth') {
         const { teeth } = get()
         return set({ teeth: { ...teeth, radius: Math.min(8, Math.max(0.2, teeth.radius * (k === '[' ? 1 / 1.15 : 1.15))) } })
+      }
+      if (get().mode === 'fit') {
+        const { fit } = get()
+        return set({ fit: { ...fit, radius: Math.min(8, Math.max(0.2, fit.radius * (k === '[' ? 1 / 1.15 : 1.15))) } })
       }
       const b = get().brushes[get().brush]
       return setBrush({ radius: Math.min(20, Math.max(0.1, b.radius * (k === '[' ? 1 / 1.15 : 1.15))) })

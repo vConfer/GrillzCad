@@ -419,7 +419,7 @@ def build_shell(v, f, labels, selected, p: ShellParams, order=None, progress=lam
     k, e, o = pick(free), pick(edge), pick(outer)
     lab = np.where(k < 0.35 * pitch, INNER, np.where(e > -max(0.6 * p.edge_size, pitch), RIM, 0)).astype(np.uint8)
     lab = _tidy(sf, lab)
-    report = _measure(sv, sf, lab, scan, p, d, above, body, e)
+    report = _measure(sv, sf, lab, scan, p, pick(above), e)
     report.update(pieces=int(keep.sum()), bridges=bridges, teeth=len(selected))
     return ShellResult((sv @ r).astype(np.float32), sf, lab, report)
 
@@ -481,7 +481,7 @@ def _tidy(f, labels, rounds=3):
     return labels
 
 
-def _measure(v, f, lab, scan, p, d, above, body, edge_value):
+def _measure(v, f, lab, scan, p, closest_on_way, edge_value):
     inner, outer = np.flatnonzero(lab == INNER), np.flatnonzero((lab == 0) & (edge_value < -(p.edge_size + 0.3)))
     out = {"volume_mm3": float(abs(topology.volume(v, f)))}
     if len(inner):
@@ -492,9 +492,8 @@ def _measure(v, f, lab, scan, p, d, above, body, edge_value):
         if len(fi):
             t = Nearest(v, fi, p.pitch, np.zeros((len(v), 3))).query(v[outer].astype(np.float64), 3)[0]
             out["wall_min"], out["wall_typical"] = float(np.percentile(t, 0.5)), float(np.median(t))
-    solid = body < 0
     # what the metal has to stretch over on its way off the teeth
-    out["grip"] = float(np.clip(p.clearance - above[solid].min(), 0, None)) if solid.any() else 0.0
+    out["grip"] = float(max(-closest_on_way.min(), 0.0))
     return out
 
 

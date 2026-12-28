@@ -156,7 +156,8 @@ def test_fit_check_api(client):  # noqa: F811
     n, k = len(a["v0"]), len(out["lifts"])
     depth = out["depth"].reshape(k, n) * m["depth_unit"]
     assert out["clearance"][a["labels0"] == INNER] == pytest.approx(0.1, abs=0.01)
-    assert out["wall"][a["labels0"] == 0] == pytest.approx(0.8, abs=0.03)
+    assert out["edge"][a["labels0"] == RIM].all() and not out["edge"][a["v0"][:, 1] > 0].any()
+    assert out["wall"][out["edge"] == 0] == pytest.approx(0.8, abs=0.03)
     assert depth.max() == pytest.approx(5 - np.sqrt(5.1 ** 2 - 1.5 ** 2), abs=0.02)
     assert depth[0].max() == depth[-1].max() == 0
     meta, a = pair(shift=(0.3, 0, 0))                          # the position of the grill counts
@@ -178,7 +179,8 @@ def test_fitting_surface_of_an_imported_grill(client):  # noqa: F811
     known = a.pop("labels0")
     _, out = run(client, "fit_surface", meta, a)
     assert (out["labels0"][known == INNER] == INNER).mean() > 0.95
-    assert not out["labels0"][known == 0].any()
+    outside = a["v0"][:, 1] > 0.6
+    assert not out["labels0"][(known == 0) & outside].any() and (out["labels0"] == RIM).any()
 
 
 @pytest.mark.parametrize("area,amount", [("tight", 0.15), ("path", 0.02), ("masked", 0.1)])

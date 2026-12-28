@@ -178,15 +178,16 @@ export async function createGrill() {
       mesh: await createMesh(v, x.arrays.f0 as Uint32Array, undefined, x.arrays.labels0 as Uint8Array) }
   }, [o])
   if (!x) return
-  const tilt = tiltOf(x.direction)
+  const tilt = tiltOf(x.direction), rounded = { tilt_front: Math.round(tilt.front * 10) / 10, tilt_side: Math.round(tilt.side * 10) / 10 }
   const regions: Regions = { kind: 'shell', locked: true, report: x.report, source: o.id, direction: x.direction,
-    settings: { ...s, tilt_front: Math.round(tilt.front * 10) / 10, tilt_side: Math.round(tilt.side * 10) / 10 } }
+    settings: { ...s, ...rounded } }
   // a grill from the same scan that was not worked on since is replaced; anything else is kept
-  const old = get().objects.find((g) => g.regions?.kind === 'shell' && g.regions.source === o.id && g.mesh?.version === 0 && g.id === lastGrill)
+  const old = get().objects.find((g) => g.regions?.kind === 'shell' && g.regions.source === o.id && g.regions.report && g.mesh?.version === 0 && g.id === lastGrill)
   const g = make({ name: old?.name ?? uniqueName('Grill'), mesh: x.mesh, matrix: x.matrix, material: old?.material ?? 'yellow', regions })
   lastGrill = g.id
   commit(old ? 'Rebuild grill' : 'Create grill', (list) => [...list.filter((y) => y.id !== old?.id), g])
-  setShell({ tilt_front: regions.settings.tilt_front, tilt_side: regions.settings.tilt_side })
+  setShell(rounded)
+  set((v) => ({ fit: { ...v.fit, ...rounded, grill: null, scan: null } }))
   if (x.report.pieces > 1 && s.connected) toast('info', `The grill has ${x.report.pieces} separate pieces. Cover more of the teeth, or raise the connector thickness.`)
   else toast('ok', 'The grill is ready. Click it to sculpt; its fitting surface is locked.')
 }

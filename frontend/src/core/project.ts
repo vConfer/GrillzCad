@@ -9,7 +9,7 @@ const FORMAT = 1
 interface ProjectMeta {
   format: number; app: string; name: string | null
   objects: (Omit<SceneObject, 'mesh'> & { mesh: number | null })[]
-  shell?: ReturnType<typeof get>['shell']; symmetry: [boolean, boolean, boolean]; brushes: ReturnType<typeof get>['brushes']; placement: number[] | null
+  shell?: ReturnType<typeof get>['shell']; fit?: Partial<ReturnType<typeof get>['fit']>; symmetry: [boolean, boolean, boolean]; brushes: ReturnType<typeof get>['brushes']; placement: number[] | null
   measurements: ReturnType<typeof get>['measurements']
 }
 
@@ -24,7 +24,7 @@ export function serialize(name: string | null) {
     if (mesh.hasLabels) arrays[`labels${n}`] = mesh.labels
     return { ...o, mesh: n++ }
   })
-  const meta: ProjectMeta = { format: FORMAT, app: 'Grand Couer CAD', name, objects, shell: s.shell, symmetry: s.symmetry,
+  const meta: ProjectMeta = { format: FORMAT, app: 'Grand Couer CAD', name, objects, shell: s.shell, fit: { ...s.fit, lift: 0, paint: false }, symmetry: s.symmetry,
     // imported stamp pictures are not stored in projects
     brushes: { ...s.brushes, stamp: { ...s.brushes.stamp, stamp: s.brushes.stamp.stamp.kind === 'image' ? { kind: 'round' } : s.brushes.stamp.stamp } },
     placement: s.placement, measurements: s.measurements }
@@ -41,7 +41,7 @@ async function restore(data: ArrayBuffer, recovered: boolean) {
       arrays[`f${o.mesh}`] as Uint32Array, arrays[`mask${o.mesh}`] as Float32Array | undefined, arrays[`labels${o.mesh}`] as Uint8Array | undefined) })
   }
   set((s) => ({
-    objects, selection: [], mode: 'select', preview: null, curve: null, outline: null, projectName: meta.name, shell: { ...s.shell, ...meta.shell }, symmetry: meta.symmetry,
+    objects, selection: [], mode: 'select', preview: null, curve: null, outline: null, projectName: meta.name, shell: { ...s.shell, ...meta.shell }, fit: { ...s.fit, grill: null, scan: null, ...meta.fit }, fitResult: null, undercutResult: null, symmetry: meta.symmetry,
     brushes: { ...s.brushes, ...meta.brushes }, placement: meta.placement, measurements: meta.measurements ?? [],
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: recovered ? -1 : s.revision + 1, dialog: null,
   }))
@@ -65,7 +65,7 @@ export const openFile = (f: File) => job(`Opening ${f.name}`, async () => restor
 export const recoverAutosave = () => job('Recovering', async () => restore(await api.loadAutosave(), true))
 
 export function newProject() {
-  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, projectName: null, placement: null, measurements: [],
+  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, fitResult: null, undercutResult: null, projectName: null, placement: null, measurements: [],
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: s.revision + 1, dialog: null }))
   void api.dropAutosave().catch(() => {})
 }
