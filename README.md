@@ -71,7 +71,7 @@ These tools work on a grill, or on any other closed solid, also one imported fro
 4. *Metal check* measures the wall under every seat. Red seats break through or overlap, orange ones leave too little metal.
 5. *Seat* holds the seat diameter, depth, girdle position, bearing, pavilion clearance, casting allowance and the opening at the back. *Stone proportions* describes your actual stones; measure a few.
 
-**A flush 1.3 mm stone needs a wall of about 1.2 mm**: 0.22 mm down to the girdle, 0.64 mm for the rest of the seat, and 0.3 mm of metal below. In a 0.8 mm grill nearly every seat breaks through to the tooth. The panel offers to build the grill again with a thicker wall. Smaller stones also help: a 0.8 mm stone needs about 0.8 mm.
+**A flush 1.3 mm stone needs a wall of about 1.2 mm**: 0.22 mm down to the girdle, 0.64 mm for the rest of the seat, and 0.3 mm of metal below. In a 0.8 mm grill nearly every seat breaks through to the tooth. The panel offers to build the grill again with a thicker wall. Smaller stones also help: a 0.8 mm stone needs about 0.85 mm.
 
 **Prongs** (`P`) are placed by hand or as beads for the stones, shared or per stone. *Follow the stones* keeps them up to date until you move one yourself.
 

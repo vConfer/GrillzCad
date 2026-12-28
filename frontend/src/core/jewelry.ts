@@ -49,7 +49,10 @@ function change(label: string, v: { gem?: Gem; seat?: Seat; beads?: Beads }) {
 export const setGem = (v: Partial<Gem>) => change('Stone shape', { gem: { ...get().gem, ...v } })
 export const setSeat = (v: Partial<Seat>) => change('Seat settings', { seat: { ...get().seat, ...v } })
 export const setBeads = (v: Partial<Beads>) => change('Bead settings', { beads: { ...get().beads, ...v } })
-export const setStyle = (style: Style) => change('Setting style', styled(style, get().seat, get().beads))
+export const setStyle = (style: Style) => {
+  const x = styled(style, get().seat, get().beads)
+  change('Setting style', { ...x, beads: { ...x.beads, auto: true } })
+}
 
 // ---- stones ------------------------------------------------------------------------------------
 export function selectedStones(o = activeMesh()) {
@@ -103,7 +106,7 @@ export async function fillStones(spot?: V3) {
   const fresh = toStones(r.arrays.stones as Float32Array, t.diameter), gone = new Set(r.arrays.gone as Uint32Array)
   editSetting(o, 'Fill with stones', { stones: [...old.stones.filter((_, i) => !gone.has(i)), ...fresh] })
   setStoneTool({ selected: [] })
-  toast('ok', `${fresh.length} stones placed${r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}.`)
+  toast('ok', `${fresh.length} stones placed${area === 'teeth' && r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}.`)
 }
 export async function rowOnCurve() {
   const o = metal(), { curve, stoneTool: t, gem, seat } = get()

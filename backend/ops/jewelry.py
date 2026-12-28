@@ -12,6 +12,7 @@ import numpy as np
 
 from backend.fonts import FontError, FontStore
 from backend.geometry import curves, jewelry, lettering, pave, solid, topology
+from backend.geometry.shell import INNER
 from backend.geometry.charts import ChartError
 from backend.geometry.gems import Gem, ProngShape, Seat, SettingError, read_settings
 from backend.geometry.shell import Nearest
@@ -78,6 +79,8 @@ def stone_fill(ctx, meta, arrays):
                 chosen = curves.region_inside(v, f, np.asarray(arrays.get("curve", ()), float).reshape(-1, 3))
             except curves.CurveError as e:
                 raise GeometryError(str(e)) from None
+        if labels is not None:
+            chosen = chosen & (labels != INNER)                               # never on the fitting surface
         if chosen.sum() < 20:
             raise GeometryError("Paint the area with the Mask brush first." if area == "mask" else "The curve does not enclose an area.")
         sel = f[chosen[f].all(axis=1)]
