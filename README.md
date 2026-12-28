@@ -39,9 +39,9 @@ A graphics card with WebGL 2 is needed, which every laptop of the last ten years
 ## From a scan to a grill
 
 1. Import the scan with *Lay the arch flat* on.
-2. **Teeth** (`T`): choose upper or lower and press *Find teeth*. Correct the result by hand: *Paint* moves a border, *Split* cuts one tooth in two, *Merge picked* joins teeth, *Turn into gum* removes one. Scan debris between teeth is counted as tooth until you paint it as gum. If a tooth is missing in the mouth, correct the numbers by hand.
+2. **Teeth** (`T`): choose upper or lower and press *Find teeth*. Correct the result by hand: *Paint* moves a border, *Split* cuts one tooth in two, *Merge picked* joins teeth, *Turn into gum* removes one. *Remove scan noise between teeth* cuts off thin loose sheets that a scanner leaves in gaps and closes the spot; thicker debris still has to be painted as gum. If a tooth is missing in the mouth, correct the numbers by hand.
 3. Pick the teeth to cover, for example *Front six*, and press *Build a grill*.
-4. **Grill** (`G`): set wall thickness, clearance and the distance above the gum line, then press *Create grill*. *Coverage*, *Edge*, *Insertion* and *Detail* hold the finer settings.
+4. **Grill** (`G`): set wall thickness, clearance and the distance above the gum line, then press *Create grill*. *Polish* keeps small bumps of the scan off the outside and *Groove between teeth* sets the teeth apart on the front; neither touches the fitting side. *Coverage*, *Edge*, *Insertion* and *Detail* hold the finer settings.
 5. Select the grill and read *Fit and wall*: thinnest wall, smallest clearance and how much the grill grips when it comes off. These are measurements of the mesh, not a promise that the metal fits.
 6. Sculpt the outside. The fitting surface is locked until you unlock it there.
 7. **Curve** (`C`) draws a line that follows the surface, for raised borders, grooves and trimming. **Cut** (`K`) cuts a drawn shape through a closed solid.

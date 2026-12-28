@@ -5,8 +5,9 @@ Automatic tooth segmentation of an upright arch (+Y = biting edge, +Z = front te
 2. Between neighbouring teeth the surface folds inwards on the cheek side, the
    tongue side or the biting edge. The strength of that fold along the curve,
    together with plausible tooth widths, decides where one tooth ends.
-3. Every tooth and the gum grow from certain areas over the surface. Folds are
-   expensive to cross, so the borders settle in the creases.
+3. Every tooth and the gum spread from certain areas over the surface. Folds hold
+   them back, so the borders settle in the creases (see creases.py).
+4. Thin loose sheets between teeth are scan noise. They can be cut off first.
 
 The result is a starting point: scans vary and every label stays editable.
 """
@@ -18,10 +19,11 @@ import scipy.sparse as sp
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from backend.geometry import refine, repair, topology
+from backend.geometry import creases, refine, repair, topology
 
 STEP = 0.25                     # mm between samples along the arch
-WORK_FACES = 120_000
+WORK_FACES = 240_000
+FINE = 0.35                     # mm, longest edge wanted while analysing
 MIN_WIDTH, MAX_WIDTH = 4.0, 14.0
 
 
@@ -43,8 +45,9 @@ class Surface:
     """Vertex normals, edges and smoothing for a triangle mesh."""
 
     def __init__(self, v, f):
-        self.v, self.f = np.asarray(v, np.float64), f
+        self.v, self.f = np.asarray(v, np.float64), np.asarray(f, np.int64)
         fn = topology.face_normals(self.v, f)
+        self.area = np.linalg.norm(fn, axis=1) / 2
         n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(v)) for k in range(3)], 1)
         self.n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
         e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
@@ -76,7 +79,14 @@ def work_mesh(v, f, target=WORK_FACES):
         f = f[part == np.bincount(part).argmax()]
         v, f = repair.compact(v, f)
         v, f = refine.decimate(v, f, target)
-    return repair.compact(v, f)
+    v, f = repair.compact(v, f)
+    for _ in range(4):                               # coarse meshes: enough points to place a line on
+        t = v[f]
+        long = np.sqrt(((t - np.roll(t, -1, axis=1)) ** 2).sum(axis=2).max(axis=1)) > FINE
+        if not long.any() or len(f) + 3 * long.sum() > 1.5 * target:
+            break
+        v, f, _ = refine.refine_faces(v, f, long)
+    return v, f
 
 
 def arch_curve(v):
@@ -290,8 +300,7 @@ def clean_labels(surf, labels, rounds=6):
     return labels
 
 
-def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
-    """Labels per vertex (0 = gum, 1.. = teeth from -X round the front to +X) and a list of Tooth."""
+def _work(v, f, progress):
     progress(0.05, "Preparing the scan")
     wv, wf = work_mesh(v, f)
     progress(0.3, "Following the arch")
@@ -301,7 +310,11 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
         turn = level @ turn
         if level[1, 1] > np.cos(np.radians(0.3)):
             break
-    surf = Surface(wv @ turn.T, wf)
+    return wv @ turn.T, wf, turn
+
+
+def _find(surf, sensitivity):
+    """Share of every tooth (columns 0..) and of the gum (last column) per vertex, borders and profiles."""
     pts, s = arch_curve(surf.v)
     p = _profiles(surf, pts, s)
     floor = np.percentile(surf.v[:, 1], 2)
@@ -309,26 +322,45 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
     cuts = _trim_ends(_boundaries(p["score"], first, last, sensitivity), p, floor)
     if len(cuts) < 2:
         raise SegmentationError("No borders between teeth were found. Try a higher sensitivity.")
-    progress(0.6, "Finding the tooth borders")
-    pos = p["bins"]
-    tooth = np.clip(np.searchsorted(cuts, pos, side="right"), 0, len(cuts))      # 1..n between cuts
+    pos, gum = p["bins"], len(cuts)
+    tooth = np.clip(np.searchsorted(cuts, pos, side="right"), 0, gum)            # 1..n between cuts
     tooth[(pos < cuts[0]) | (pos >= cuts[-1])] = 0
-    left, right = cuts[np.maximum(tooth - 1, 0)], cuts[np.minimum(tooth, len(cuts) - 1)]
+    left, right = cuts[np.maximum(tooth - 1, 0)], cuts[np.minimum(tooth, gum - 1)]
     inside = np.minimum(pos - left, right - pos) / np.maximum(right - left, 1)
     crown = (tooth > 0) & (inside > 0.22) & (p["depth"] < 2.8) & (np.abs(p["off"]) < 4.5)
     shelf = (p["depth"] > 6) & (surf.n[:, 1] > 0.7) & (np.abs(p["off"]) > 6)       # palate or ridge beside a tooth
     away = shelf | (p["depth"] > 11.5) | (p["dist"] > 10) | (pos < cuts[0] - 8) | (pos > cuts[-1] + 8)
-    seeds = np.where(crown, tooth, np.where(away, len(cuts), 0))                 # len(cuts) = gum
-    hollow = np.clip(surf.smooth(surf.per_vertex(-surf.bend), 1), 0, 1.5)
-    cost = 0.05 + 25 * hollow ** 2 + np.where(p["depth"] > 8, 0.1, 0)
-    labels = grow(surf, seeds, cost)
-    labels[labels == len(cuts)] = 0
-    labels = clean_labels(surf, labels)
-    progress(0.8, "Transferring to the full scan")
-    _, near = cKDTree(wv).query(v, workers=-1)
-    full = labels[near].astype(np.uint8)
-    # teeth
-    where = s[0] + cuts * STEP
+    seeds = np.where(crown, tooth, np.where(away, gum, 0))
+    return creases.borders(surf, seeds, gum, crown), cuts, dict(p, start=s[0])
+
+
+def _labels(shares):
+    """Column with the largest share, the last one (gum) as 0."""
+    k = shares.argmax(axis=1) + 1
+    return np.where(k == shares.shape[1], 0, k)
+
+
+def _transfer(surf, shares, v):
+    """Labels on the full scan. Shares are interpolated inside the triangles, so borders do not follow their edges."""
+    from backend.geometry.shell import closest_on_triangle
+    near = cKDTree(surf.v[surf.f].mean(axis=1))
+    out = np.zeros(len(v), np.uint8)
+    for a in range(0, len(v), 200_000):
+        q = v[a:a + 200_000]
+        _, k = near.query(q, k=4, workers=-1)
+        best, share = np.full(len(q), np.inf), np.zeros((len(q), shares.shape[1]))
+        for c in range(4):
+            tri = surf.f[k[:, c]]
+            bary, d = closest_on_triangle(q, surf.v[tri])
+            m = d < best
+            best[m] = d[m]
+            share[m] = np.einsum("ij,ijk->ik", bary[m], shares[tri[m]])
+        out[a:a + 200_000] = _labels(share)
+    return out
+
+
+def _teeth(surf, labels, cuts, p, turn):
+    where = p["start"] + cuts * STEP
     split = np.abs(where).argmin() if np.abs(where).min() < 4 else np.searchsorted(where, 0)
     strength = p["score"][cuts]
     teeth = []
@@ -341,4 +373,51 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
         teeth.append(Tooth(k, surf.v[top if top.any() else m].mean(axis=0) @ turn, float(where[k] - where[k - 1]), side,
                            int(split - k + 1) if side < 0 else int(k - split),
                            float(np.clip(min(strength[k - 1], strength[k]) / 1.2, 0, 1))))
-    return full, teeth
+    return teeth
+
+
+def _cut_off(v, f, bad):
+    """Remove the vertices marked `bad` and close what they leave open."""
+    keep = ~bad[f].any(axis=1)
+    part = topology.face_components(f[keep])
+    size = np.bincount(part)
+    keep[np.flatnonzero(keep)[size[part] < 0.01 * size.max()]] = False        # crumbs of the cut
+    touched = np.zeros(len(v), bool)
+    touched[f[~keep]] = True
+    f = f[keep]
+    for loop in topology.boundary_loops(f):
+        if touched[loop].all():
+            v, f = refine.patch(v, f, loop)
+    return repair.compact(v, f)
+
+
+def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
+    """Labels per vertex (0 = gum, 1.. = teeth from -X round the front to +X) and a list of Tooth."""
+    return segment_scan(v, f, sensitivity, False, progress)[2:4]
+
+
+def segment_scan(v, f, sensitivity=0.5, clean=True, progress=lambda x, m="": None):
+    """
+    As `segment`, but also cuts off scan noise between the teeth.
+    Returns v, f, labels, teeth and the mm² of surface removed (0 = the mesh is unchanged).
+    """
+    wv, wf, turn = _work(v, f, progress)
+    surf, removed = Surface(wv, wf), 0.0
+    progress(0.4, "Finding the tooth borders")
+    shares, cuts, p = _find(surf, sensitivity)
+    if clean:
+        bad = creases.flaps(surf, _labels(shares))
+        if bad.any():
+            progress(0.6, "Removing scan noise between the teeth")
+            removed = float(surf.area[bad[surf.f].all(axis=1)].sum())
+            q = v @ turn.T
+            d, k = cKDTree(surf.v).query(q, workers=-1)
+            v, f = _cut_off(v, f, bad[k] & (d < 0.6))
+            surf = Surface(*_cut_off(surf.v, surf.f, bad))
+            shares, cuts, p = _find(surf, sensitivity)
+    progress(0.8, "Transferring to the full scan")
+    labels = clean_labels(surf, _labels(shares), 0)                       # loose islands only
+    odd = labels != _labels(shares)
+    shares[odd] = 0
+    shares[odd, labels[odd] - 1] = 1                                      # label 0 is the last column
+    return v, f, _transfer(surf, shares, v @ turn.T), _teeth(surf, labels, cuts, p, turn), removed

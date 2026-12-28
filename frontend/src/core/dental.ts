@@ -81,14 +81,21 @@ export function renumbered(o: MeshObject, labels: Uint8Array, arch: Arch): Tooth
 export async function findTeeth() {
   const o = target()
   if (!o) return
-  const { arch, sensitivity } = get().teeth, e = encode([o])
-  const r = await job('Finding the teeth', (c) =>
-    runOp<{ teeth: (Tooth & { confidence: number })[] }>('segment', { ...e.meta, params: { arch, sensitivity } }, e.arrays, c), [o])
+  const { arch, sensitivity, clean } = get().teeth, e = encode([o])
+  const r = await job('Finding the teeth', async (c) => {
+    const x = await runOp<{ removed_mm2: number; teeth: (Tooth & { confidence: number })[] }>('segment',
+      { ...e.meta, params: { arch, sensitivity, clean } }, e.arrays, c)
+    return { ...x, mesh: x.arrays.v0 ? await meshAt(x.arrays, 0) : null }
+  }, [o])
   if (!r) return
   const teeth = r.meta.teeth.map(({ label, fdi }) => ({ label, fdi }))
-  writeLabels(o.id, 'Find teeth', r.arrays.labels0 as Uint8Array, teeth, arch, [])
+  if (r.mesh) {
+    update('Find teeth', [o.id], { mesh: r.mesh, regions: { kind: 'teeth', arch, teeth } })
+    setTeeth({ of: o.id, selected: [] })
+  } else writeLabels(o.id, 'Find teeth', r.arrays.labels0 as Uint8Array, teeth, arch, [])
   const weak = r.meta.teeth.filter((t) => t.confidence < 0.25).length
-  toast('ok', `${teeth.length} teeth found. Compare the coloured borders with the scan${weak ? `; ${weak} had a faint border` : ''}.`)
+  toast('ok', `${teeth.length} teeth found. Compare the coloured borders with the scan${weak ? `; ${weak} had a faint border` : ''}.${
+    r.mesh ? ` ${Math.round(r.meta.removed_mm2)} mm² of scan noise between them was removed; Undo brings it back.` : ''}`)
 }
 
 export function setArch(arch: Arch) {

@@ -2,8 +2,9 @@
 import manifold3d as m3
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
-from backend.geometry import curves, offsets, samples, segmentation, shell, solid, topology
+from backend.geometry import curves, offsets, refine, repair, samples, sdf, segmentation, shell, solid, topology
 
 
 @pytest.fixture(scope="module")
@@ -18,7 +19,8 @@ def arch():
 def grill(arch):
     v, f, labels, teeth = arch
     six = [t.label for t in teeth if t.position <= 3]
-    p = shell.ShellParams(pitch=0.16, thickness=0.8, clearance=0.06, undercut=0.1)
+    # without finish on the outside, so that its size is exact; polish and groove have their own tests
+    p = shell.ShellParams(pitch=0.16, thickness=0.8, clearance=0.06, undercut=0.1, polish=0, groove=0)
     return p, six, shell.build_shell(v, f, labels, six, p)
 
 
@@ -70,6 +72,80 @@ def test_segmentation_of_a_tilted_scan(arch, tilt):
 def test_segmentation_refuses_a_ball():
     with pytest.raises(segmentation.SegmentationError):
         segmentation.segment(*sphere())
+
+
+def seam(v, f):
+    """Where the sample teeth stand in the gum: the only sharp folds low on the arch."""
+    surf = segmentation.Surface(v, f)
+    fold = surf.bend < -1.5
+    p = (surf.v[surf.i[fold]] + surf.v[surf.j[fold]]) / 2
+    return p[p[:, 1] < 4]
+
+
+def scanned(body):
+    """Even small triangles without sharp corners, as from a scanner."""
+    v, f = sdf.voxel_remesh(*solid.from_solid(body), 0.2)
+    return v.astype(np.float64), f
+
+
+@pytest.fixture(scope="module")
+def scan():
+    v, f = scanned(samples.dental_arch())
+    return v, f, segmentation.segment_scan(v, f)
+
+
+def test_gum_line_lies_in_the_crease(arch, scan):
+    v, f, (_, _, labels, *_) = scan
+    line = shell._border_points(segmentation.Surface(v, f), labels > 0, labels == 0)
+    d, _ = cKDTree(seam(arch[0], arch[1])).query(line)
+    assert np.median(d) < 0.2 and np.percentile(d, 95) < 0.5
+
+
+def test_gum_line_does_not_wobble(scan):
+    v, f, (_, _, labels, *_) = scan
+    for k in (1, 6, 7):
+        fine = curves.border_loops(v, f, labels == k, smooth_mm=0.2, spacing=0.1)[0]
+        calm = curves.border_loops(v, f, labels == k, smooth_mm=1.0, spacing=0.05)[0]
+        d, _ = cKDTree(calm).query(fine)
+        assert np.median(d) < 0.12 and np.percentile(d, 75) < 0.2    # the rest are the points between the teeth
+
+
+def test_scan_noise_between_teeth_is_cut_off(arch):
+    """A thin skin in front of the gap between the front teeth that hangs on to one of them."""
+    skin = m3.Manifold.cube([5.4, 3.6, 0.5], True).rotate([0, 32, 0]).translate([0.7, 4.8, 44.6])
+    v, f = scanned(samples.dental_arch() + skin)
+    nv, nf, labels, teeth, removed = segmentation.segment_scan(v, f)
+    assert removed > 15 and len(teeth) == 12 and len(labels) == len(nv)
+    a = topology.analyze(nv, nf)
+    assert a["watertight"] and a["components"] == 1
+    assert distance(arch[0], arch[1], v).max() > 1.5
+    assert distance(arch[0], arch[1], nv).max() < 0.3       # nothing of the skin is left standing
+    kept = cKDTree(nv).query(v)[0] < 1e-9
+    assert kept.mean() > 0.98                               # and the rest of the scan is untouched
+    fn = topology.face_normals(nv, nf)
+    turned = np.einsum("ij,ij->i", fn, segmentation.Surface(nv, nf).n[nf].mean(axis=1)) / np.linalg.norm(fn, axis=1)
+    fresh = cKDTree(v).query(nv)[0] > 1e-9
+    assert turned[fresh[nf].all(axis=1)].min() > 0.5        # no folds where the skin was cut off
+    same = segmentation.segment_scan(v, f, clean=False)
+    assert same[4] == 0 and same[0] is v
+
+
+def test_a_clean_scan_is_left_alone(scan):
+    v, f, (nv, nf, _, _, removed) = scan
+    assert removed == 0 and nv is v and nf is f
+
+
+def test_patch_continues_a_sphere():
+    v, f = scanned(m3.Manifold.sphere(5.0, 96))
+    keep = ~(v[f][:, :, 1] > 4.6).any(axis=1)
+    g = f[keep]
+    loop = topology.boundary_loops(g)
+    assert len(loop) == 1
+    pv, pf = refine.patch(v, g, loop[0])
+    a = topology.analyze(*repair.compact(pv, pf))
+    assert a["watertight"]
+    r = np.linalg.norm(pv[len(v):], axis=1)
+    assert len(r) > 50 and np.abs(r - 5).max() < 0.06
 
 
 # ---- shell --------------------------------------------------------------------------------------
@@ -298,3 +374,45 @@ def test_solidify_open_square():
         assert topology.analyze(ov, of)["watertight"]
         assert (ov[:, 1].min(), ov[:, 1].max()) == pytest.approx((lo, hi), abs=0.01)
         assert topology.volume(ov, of) == pytest.approx(36 * 0.6, rel=0.03)
+
+
+def bumpy(v, amount=0.05):
+    """Ripples like the noise of a scanner, along the normals."""
+    f = np.sin(v @ np.array([[9.0, 2, 1], [1, 8, 3], [2, 1, 9]]).T).sum(axis=1)
+    return f * amount / 3
+
+
+def test_polish_hides_scan_ripples_but_not_the_fit(scan):
+    v, f, (_, _, labels, teeth, _) = scan
+    one = [next(t.label for t in teeth if t.side == 1 and t.position == 1)]
+    surf = segmentation.Surface(v, f)
+    rough = v + surf.n * bumpy(v)[:, None]
+    ripple, wall = {}, {}
+    for polish in (0.0, 0.35):
+        r = shell.build_shell(rough, f, labels, one, shell.ShellParams(pitch=0.16, polish=polish, undercut=1.0))
+        c = v[labels == one[0]].mean(axis=0)
+        face = (r.labels == 0) & (np.abs(r.v[:, 1] - 4.5) < 1.5) & (np.abs(r.v[:, 0] - c[0]) < 2) & (r.v[:, 2] > c[2] + 1)
+        even = shell.build_shell(v, f, labels, one, shell.ShellParams(pitch=0.16, polish=polish, undercut=1.0))
+        near = shell.Nearest(even.v, even.f, 0.1)
+        _, tri, bary = near.query(r.v[face])
+        out = r.v[face] - near.interpolate(near.v, tri, bary)
+        ripple[polish] = np.einsum("ij,ij->i", out, near.interpolate(near.n, tri, bary)).std()
+        wall[polish] = r.report
+    assert ripple[0.35] < 0.6 * ripple[0.0]
+    assert wall[0.35]["wall_min"] > 0.8 - 0.07
+    assert wall[0.35]["clearance_typical"] == pytest.approx(wall[0.0]["clearance_typical"], abs=0.003)
+
+
+def test_groove_thins_only_the_front_between_teeth(scan):
+    v, f, (_, _, labels, teeth, _) = scan
+    pair = [t.label for t in teeth if t.position == 1]
+    plain, cut = (shell.build_shell(v, f, labels, pair, shell.ShellParams(pitch=0.16, groove=g)) for g in (0.0, 0.3))
+    assert cut.report["pieces"] == 1 and cut.report["wall_min"] > 0.4
+    depth = distance(cut.v, cut.f, plain.v[plain.labels == 0])
+    p = plain.v[plain.labels == 0]
+    mid = np.median(v[np.isin(labels, pair)][:, 2])
+    front = (np.abs(p[:, 0]) < 0.3) & (p[:, 2] > mid) & (p[:, 1] > 3) & (p[:, 1] < 6)
+    back = (np.abs(p[:, 0]) < 0.3) & (p[:, 2] < mid) & (p[:, 1] > 3) & (p[:, 1] < 6)
+    away = np.abs(p[:, 0]) > 2
+    assert 0.12 < depth[front].max() < 0.35
+    assert depth[back].max() < 0.05 and depth[away].max() < 0.02

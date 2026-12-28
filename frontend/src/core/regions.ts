@@ -18,13 +18,13 @@ export const MAX_LABEL = 250
 
 export interface ShellSettings {
   thickness: number; clearance: number; gum_margin: number; front: number; back: number; edge_open: number; side_margin: number
-  connected: boolean; connector: number; edge_style: 'round' | 'chamfer' | 'square'; edge_size: number
+  connected: boolean; connector: number; edge_style: 'round' | 'chamfer' | 'square'; edge_size: number; polish: number; groove: number; groove_width: number
   border: boolean; border_width: number; border_height: number; undercut: number; pitch: number
   auto_direction: boolean; tilt_front: number; tilt_side: number
 }
 export const DEFAULT_SHELL: ShellSettings = {
   thickness: 0.8, clearance: 0.05, gum_margin: 0.4, front: 1, back: 1, edge_open: 0, side_margin: 0, connected: true, connector: 1,
-  edge_style: 'round', edge_size: 0.35, border: false, border_width: 0.5, border_height: 0.2, undercut: 0.1, pitch: 0.15,
+  edge_style: 'round', edge_size: 0.35, polish: 0.3, groove: 0.3, groove_width: 0.4, border: false, border_width: 0.5, border_height: 0.2, undercut: 0.1, pitch: 0.15,
   auto_direction: true, tilt_front: 0, tilt_side: 0,
 }
 const rad = Math.PI / 180

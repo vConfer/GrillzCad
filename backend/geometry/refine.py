@@ -1,8 +1,11 @@
 """Subdivision and reduction."""
 import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import splu
+from scipy.spatial import Delaunay
 
 from backend.geometry import topology as topo
-from backend.geometry.repair import compact
+from backend.geometry.repair import close_loop, compact
 
 
 def refine_faces(v, f, selected, mask=None):
@@ -92,3 +95,94 @@ def decimate(v, f, target_faces):
     nv, nf = fast_simplification.simplify(np.asarray(v, np.float32), np.asarray(f, np.int32),
                                           target_count=int(target_faces), agg=5)
     return compact(np.asarray(nv, np.float32), drop_bad_faces(np.asarray(nf, np.int64)))
+
+
+def _even_cap(p, size):
+    """
+    Triangles of about `size` that fill the outline p, seen along its mean normal: extra points and
+    faces (numbers below len(p) are the outline). None when the outline overlaps itself in that view.
+    """
+    normal = np.cross(p - p.mean(axis=0), np.roll(p, -1, axis=0) - p.mean(axis=0)).sum(axis=0)
+    normal /= max(np.linalg.norm(normal), 1e-12)
+    x = np.cross(normal, np.eye(3)[np.abs(normal).argmin()])
+    x /= np.linalg.norm(x)
+    y = np.cross(normal, x)
+    q = np.stack([(p - p.mean(axis=0)) @ x, (p - p.mean(axis=0)) @ y], 1)
+    e = np.roll(q, -1, axis=0) - q
+
+    def inside(c):
+        r = c[:, None] - q[None]
+        up = (q[None, :, 1] <= c[:, None, 1]) != (np.roll(q, -1, axis=0)[None, :, 1] <= c[:, None, 1])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            left = r[:, :, 0] < e[None, :, 0] * r[:, :, 1] / e[None, :, 1]
+        return (up & left).sum(axis=1) % 2 == 1
+
+    lo, hi = q.min(axis=0), q.max(axis=0)
+    if np.prod((hi - lo) / size) > 200_000:
+        return None
+    gx, gy = np.meshgrid(np.arange(lo[0], hi[0], size), np.arange(lo[1], hi[1], size * 0.866))
+    gx[1::2] += size / 2
+    grid = np.stack([gx.ravel(), gy.ravel()], 1)
+    grid = grid[inside(grid)]
+    if len(grid):
+        t = np.clip(((grid[:, None] - q) * e).sum(axis=2) / np.maximum((e ** 2).sum(axis=1), 1e-18), 0, 1)
+        grid = grid[np.linalg.norm(grid[:, None] - q - t[:, :, None] * e, axis=2).min(axis=1) > 0.55 * size]
+    pts = np.vstack([q, grid])
+    tri = Delaunay(pts).simplices.astype(np.int64)
+    tri = tri[inside(pts[tri].mean(axis=1))]
+    a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
+    turned = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0] < 0
+    tri[turned] = tri[turned][:, ::-1]
+    n = len(p)
+    ends = {(int(s), int(t)) for s, t in np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])}
+    border = {k for k in ends if k[::-1] not in ends}
+    if border != {(i, (i + 1) % n) for i in range(n)}:
+        return None
+    return p.mean(axis=0) + grid @ np.stack([x, y]), tri
+
+
+def patch(v, f, loop):
+    """Close one open outline with a surface as fine as its surroundings that runs on smoothly from them."""
+    kind = v.dtype
+    p = v[loop].astype(np.float64)
+    size = np.median(np.linalg.norm(p - np.roll(p, 1, axis=0), axis=1))
+    own = np.zeros(len(v))                               # 1 on the cap and its outline; halves keep it
+    own[loop] = 1
+    even = _even_cap(p, size)
+    if even is not None:
+        extra, cap = even
+        cap = np.r_[loop, len(v) + np.arange(len(extra))][cap]
+        v, f = np.vstack([v.astype(np.float64), extra]), np.vstack([f, cap]).astype(np.int64)
+        own = np.r_[own, np.ones(len(extra))]
+    else:
+        middle, cap = close_loop(v, loop)
+        v, f = np.vstack([v.astype(np.float64), middle]), np.vstack([f, cap]).astype(np.int64)
+        own = np.r_[own, np.ones(len(middle))]
+        for _ in range(8):
+            inner = (own[f] == 1).all(axis=1)
+            t = v[f[inner]]
+            long = np.zeros(len(f), bool)
+            long[inner] = np.sqrt(((t - np.roll(t, -1, axis=1)) ** 2).sum(axis=2).max(axis=1)) > 1.3 * size
+            if not long.any():
+                break
+            v, f, own = refine_faces(v, f, long, own)
+    inner = (own[f] == 1).all(axis=1)
+    around = np.isin(f, f[inner]).any(axis=1)            # the cap and two rings of faces about it
+    around = np.isin(f, f[around]).any(axis=1)
+    used, g = np.unique(f[around], return_inverse=True)
+    g = g.reshape(-1, 3)
+    free = np.ones(len(used), bool)
+    free[g[~inner[around]]] = False
+    if free.any():                                       # least bending with the surroundings held
+        x = v[used]
+        i, j = np.concatenate([g[:, [0, 1]], g[:, [1, 2]], g[:, [2, 0]]]).T
+        n = len(used)
+        a = sp.coo_matrix((np.ones(2 * len(i)), (np.r_[i, j], np.r_[j, i])), shape=(n, n)).tocsr()
+        a.data[:] = 1                                    # equal weights also spread the points evenly
+        lap = sp.eye(n) - sp.diags(1 / np.asarray(a.sum(axis=1)).ravel()) @ a
+        rows = lap[np.isin(np.arange(n), g[inner[around]])]
+        m, rest = rows[:, free], rows[:, ~free] @ x[~free]
+        solve = splu((m.T @ m).tocsc())
+        x[free] = solve.solve(-(m.T @ rest))
+        v[used] = x
+    return v.astype(kind), f

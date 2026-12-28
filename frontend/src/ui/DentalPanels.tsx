@@ -49,6 +49,8 @@ export function TeethPanel() {
         <Segmented label="Arch" value={r?.arch ?? t.arch} onChange={setArch} options={[{ value: 'upper', label: 'Upper teeth' }, { value: 'lower', label: 'Lower teeth' }]} />
         <Slider label="Sensitivity" unit="%" digits={0} min={0} max={100} value={t.sensitivity * 100} onChange={(v) => setTeeth({ sensitivity: v / 100 })}
           title="Higher values accept fainter borders and find more teeth" />
+        <Toggle label="Remove scan noise between teeth" checked={t.clean} onChange={(clean) => setTeeth({ clean })}
+          title="Cuts off thin loose sheets that a scanner leaves in gaps, and closes the spot" />
         <div className="buttons"><button className="primary" disabled={busy || !o || isGrill} onClick={() => void findTeeth()}>{r ? 'Find again' : 'Find teeth'}</button>
           {o && !r && !isGrill && <button disabled={busy} onClick={() => void autoOrient(o.id)}>Auto orient arch</button>}</div>
         {!r && <p className="hint">The biting edge must point up and the front teeth towards +Z, the front view. You can also paint teeth by hand.</p>}
@@ -107,7 +109,12 @@ export function GrillPanel() {
         <Slider label="Clearance" unit="mm" min={0} max={0.5} value={s.clearance} onChange={(clearance) => setShell({ clearance })} title="Room between the teeth and the metal" />
         <Slider label="Above the gum line" unit="mm" min={-2} max={4} value={s.gum_margin} onChange={(gum_margin) => setShell({ gum_margin })} title="Negative values go over the gum" />
         <Toggle label="Connect the teeth" checked={s.connected} onChange={(connected) => setShell({ connected })} title="Off: every tooth gets its own cap" />
+        <Slider label="Polish" unit="mm" min={0} max={0.4} value={s.polish} onChange={(polish) => setShell({ polish })}
+          title="Bumps of the scan smaller than this do not show on the outside. The fitting side is not touched" />
         {s.connected && <Slider label="Thickness between teeth" unit="mm" min={0.3} max={3} value={s.connector} onChange={(connector) => setShell({ connector })} />}
+        {s.connected && <Slider label="Groove between teeth" unit="mm" min={0} max={0.8} value={s.groove} onChange={(groove) => setShell({ groove })}
+          title="Depth of the line that sets neighbouring teeth apart on the front; the back stays solid. At least 0.4 mm of metal stays under it" />}
+        {s.connected && s.groove > 0 && <Slider label="Groove width" unit="mm" min={0.2} max={1.5} value={s.groove_width} onChange={(groove_width) => setShell({ groove_width })} />}
         <div className="buttons"><button className="primary" disabled={busy || !picked.length} onClick={() => void createGrill()}>Create grill</button></div>
       </Section>
       <Section id="grill-coverage" title="Coverage" open={false}>

@@ -16,7 +16,7 @@ import scipy.sparse as sp
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from backend.geometry import refine, repair, sdf, topology
+from backend.geometry import creases, refine, repair, sdf, topology
 from backend.geometry.segmentation import Surface
 
 INNER, RIM = 1, 2          # vertex labels of the result; 0 is the free outer surface
@@ -39,6 +39,9 @@ class ShellParams:
     connector: float = 1.0          # metal thickness where two teeth meet
     edge_style: str = "round"       # round | chamfer | square
     edge_size: float = 0.35
+    polish: float = 0.3             # mm; bumps of the scan smaller than this do not show on the outside
+    groove: float = 0.3             # mm deep, cut into the front where two covered teeth meet; the back stays solid
+    groove_width: float = 0.4
     border_width: float = 0.0       # raised rim along the edge
     border_height: float = 0.0
     direction: tuple = (0.0, 1.0, 0.0)   # the way the grill comes off
@@ -47,7 +50,7 @@ class ShellParams:
 
     def check(self):
         limits = dict(thickness=(0.2, 5), clearance=(0, 1), gum_margin=(-3, 6), front=(0, 1), back=(0, 1),
-                      edge_open=(0, 6), side_margin=(0, 3), connector=(0.2, 5), edge_size=(0, 2),
+                      edge_open=(0, 6), side_margin=(0, 3), connector=(0.2, 5), edge_size=(0, 2), polish=(0, 0.5), groove=(0, 1), groove_width=(0.1, 3),
                       border_width=(0, 5), border_height=(0, 2), undercut=(0, 3), pitch=(0.04, 0.5))
         for k, (lo, hi) in limits.items():
             x = getattr(self, k)
@@ -101,10 +104,24 @@ def _crop(v, f, labels, selected, reach):
     return v, f, labels
 
 
-def _border_points(surf, a, b):
-    """Middles of the mesh edges that join vertices of set a and set b."""
+def _border_points(surf, a, b, even=0.35):
+    """
+    The line between vertex set a and vertex set b: the middles of the mesh edges that join
+    them, evened out over about `even` mm so that the line does not follow the triangles.
+    """
     cross = (a[surf.i] & b[surf.j]) | (b[surf.i] & a[surf.j])
-    return (surf.v[surf.i[cross]] + surf.v[surf.j[cross]]) / 2
+    points = (surf.v[surf.i[cross]] + surf.v[surf.j[cross]]) / 2
+    if len(points) < 3:
+        return points
+    count = len(surf.v)
+    keys = surf.i[cross] * count + surf.j[cross]                     # sorted: Surface lists its edges in order
+    f = surf.f[a[surf.f].any(axis=1) & b[surf.f].any(axis=1)]
+    lo, hi = np.minimum(f, np.roll(f, -1, axis=1)), np.maximum(f, np.roll(f, -1, axis=1))
+    key = lo * count + hi
+    at = np.minimum(np.searchsorted(keys, key), len(keys) - 1)
+    hit = keys[at] == key
+    two = hit.sum(axis=1) == 2
+    return creases.even_out(points, at[two][hit[two]].reshape(-1, 2), even)
 
 
 def _distance_to(points, v):
@@ -354,8 +371,14 @@ def build_shell(v, f, labels, selected, p: ShellParams, order=None, progress=lam
         inner = Nearest(iv, if_, pitch, np.zeros((len(iv), 3))) if len(if_) else None
     nodes = np.argwhere(want)
     apart = [cKDTree(sdf.sample_surface(rv, mf[(ml[mf] == k).all(axis=1)], pitch)[0]) for k in selected] \
-        if not p.connected and len(selected) > 1 else None
+        if len(selected) > 1 and (not p.connected or p.groove > 0) else None
     split = np.full(shape, np.float32(-9.0)) if apart else None
+    if apart and p.connected:
+        middle = mv[ml > 0].mean(axis=0) - (0, 0, 4.0)
+        out = (mv - middle) * (1, 0, 1)
+        facing = np.einsum("ij,ij->i", surf.n, out) / np.maximum(np.linalg.norm(out, axis=1), 1e-9)
+        facing = surf.smooth(facing, int(np.clip(1.5 * (0.8 / np.median(surf.length)) ** 2, 2, 60)))
+        frontal = np.zeros(shape, np.float32)
     is_other = np.where((ml > 0) & ~np.isin(ml, selected), 1.0, 0.0)
     edge = np.full(shape, np.float32(2.0))
     outer = np.full(shape, np.float32(wall))
@@ -372,9 +395,13 @@ def build_shell(v, f, labels, selected, p: ShellParams, order=None, progress=lam
             _, face2, bary2 = scan.query(q, 1)
             foreign = scan.interpolate(is_other, face2, bary2) > 0.5
             value[foreign] = np.minimum(value[foreign], scan.interpolate(g, face2[foreign], bary2[foreign]))
-        if apart:                                    # every tooth gets its own cap, 0.2 mm from the next one
-            near2 = np.sort(np.stack([t.query(q, workers=-1)[0] for t in apart], 1), axis=1)
-            split[at] = 0.1 - (near2[:, 1] - near2[:, 0]) / 2
+        if apart:                                    # every tooth gets its own cap, 0.2 mm or more from the next one
+            m = np.ones(len(q), bool)
+            if p.connected:
+                m = cover.interpolate(joints, face, bary) < 2.5
+                frontal[at] = _smoothstep(-0.35, 0.05, cover.interpolate(facing, face, bary))
+            near2 = np.sort(np.stack([t.query(q[m], workers=-1, distance_upper_bound=6)[0] for t in apart], 1), axis=1)
+            split[tuple(ix[m].T)] = np.maximum(near2[:, 0], -9) / 2 - np.minimum(near2[:, 1], 9) / 2
         k = free[at]
         dist = k.astype(np.float64)
         if any_fill and inner is not None:
@@ -389,11 +416,26 @@ def build_shell(v, f, labels, selected, p: ShellParams, order=None, progress=lam
     weight = ndimage.gaussian_filter(want.astype(np.float32), sigma)
     edge = np.where(want, ndimage.gaussian_filter(np.where(want, np.clip(edge, -4, 4), 0), sigma) / np.maximum(weight, 1e-6),
                     np.float32(2.0)).astype(np.float32)
-    if apart:
-        edge = np.maximum(edge, split)
+    if apart and not p.connected:
+        edge = np.maximum(edge, split + max(0.1, 0.8 * pitch))
     if p.border_height > 0 and p.border_width > 0:
         wall_at += p.border_height * (1 - _smoothstep(p.border_width - pitch, p.border_width + pitch, -edge))
     outer = np.where(want, outer - wall_at, np.float32(1.0)).astype(np.float32)
+    if p.polish > 0:                                 # evens out the outside; the wall gives way by 0.05 mm at most
+        lim = 3 * pitch
+        even = ndimage.gaussian_filter(np.where(want, np.clip(outer, -lim, lim), np.where(free > 0, lim, -lim))
+                                       .astype(np.float32), p.polish / pitch)
+        outer = np.where(want, np.minimum(even, outer + 0.05), np.float32(1.0)).astype(np.float32)
+    if apart and p.connected and p.groove > 0:       # a round-bottomed groove; at least 0.4 mm of metal stays under it
+        calm = 0.2                                   # mm; blurring lowers the crest, half of that is put back
+        known = split > -8
+        share = ndimage.gaussian_filter(known.astype(np.float32), calm / pitch)
+        crest = ndimage.gaussian_filter(np.where(known, np.maximum(split, -2), 0), calm / pitch) / np.maximum(share, 1e-6)
+        crest = np.where(known, np.minimum(crest + 0.4 * calm, 0), -9)
+        frontal = ndimage.gaussian_filter(np.where(known, frontal, 0), 2 * calm / pitch) \
+            / np.maximum(ndimage.gaussian_filter(known.astype(np.float32), 2 * calm / pitch), 1e-6)
+        across = np.clip(1 + crest / max(p.groove_width / 2, pitch), 0, 1)
+        outer = np.where(want, outer + min(p.groove, max(p.connector - 0.4, 0)) * frontal * across * across * (3 - 2 * across), outer)
     shaped = combine_edge(outer, edge, min(p.edge_size, 0.95 * p.thickness), p.edge_style)
     body = np.where(want, np.maximum(shaped, -free), np.float32(1.0)).astype(np.float32)
     for ax in range(3):                               # nothing touches the wall of the grid, so the solid is closed

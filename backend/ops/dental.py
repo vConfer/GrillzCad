@@ -30,14 +30,18 @@ def segment(ctx, meta, arrays):
     name, m, v, f = objects(meta, arrays)[0]
     p = meta.get("params", {})
     try:
-        labels, teeth = segmentation.segment(solid.apply_matrix(m, v), f,
-                                             float(np.clip(p.get("sensitivity", 0.5), 0, 1)), ctx.progress)
+        nv, nf, labels, teeth, removed = segmentation.segment_scan(
+            solid.apply_matrix(m, v), f, float(np.clip(p.get("sensitivity", 0.5), 0, 1)),
+            bool(p.get("clean", True)), ctx.progress)
     except segmentation.SegmentationError as e:
         raise GeometryError(f"{e} The biting edge has to point up (Y) and the front teeth forward (Z): "
                             "use Auto orient arch if they do not.") from None
     arch = "lower" if p.get("arch") == "lower" else "upper"
-    return {"teeth": [{"label": t.label, "fdi": fdi(arch, t.side, t.position), "width": round(t.width, 1),
-                       "confidence": round(t.confidence, 2)} for t in teeth]}, {"labels0": labels}
+    out = {"labels0": labels}
+    if removed:                                       # the scan itself has changed
+        out.update(mesh_arrays([(solid.apply_matrix(np.linalg.inv(m), nv), nf)]))
+    return {"removed_mm2": round(removed, 1), "teeth": [{"label": t.label, "fdi": fdi(arch, t.side, t.position), "width": round(t.width, 1),
+                       "confidence": round(t.confidence, 2)} for t in teeth]}, out
 
 
 @op("smooth_labels")

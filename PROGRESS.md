@@ -34,8 +34,8 @@ Automated tests: `backend/tests` (geometry against known answers, API, cancellin
 
 | Area | Working |
 | --- | --- |
-| Teeth | Automatic detection with sensitivity, upper and lower arch, FDI and universal numbers, pick, paint, split, merge, turn into gum, smooth borders, border as an editable curve |
-| Grill | One connected piece or separate teeth; wall, clearance, distance above the gum line, coverage per side, edge shape, raised rim, thickness between teeth, insertion direction (automatic or set), detail |
+| Teeth | Automatic detection with sensitivity, gum line in the crease, removal of thin scan noise, upper and lower arch, FDI and universal numbers, pick, paint, split, merge, turn into gum, smooth borders, border as an editable curve |
+| Grill | One connected piece or separate teeth; wall, clearance, distance above the gum line, coverage per side, edge shape, raised rim, thickness between teeth, polished outside, grooves between teeth, insertion direction (automatic or set), detail |
 | Fit report | Pieces, thinnest and typical wall, smallest and typical clearance, grip along the insertion direction |
 | Inner surface | Locked against sculpting, can be unlocked |
 | Edges | Curves on the surface with editable points; raised border, groove, trim; chamfer and rounding |
@@ -71,7 +71,9 @@ Checked against shapes with known answers: clearance and overlap within 0.01 mm,
 - Measurements are fixed in space; they do not move with an object.
 - Pictures loaded for the Stamp brush are not saved in the project.
 - A `.gltf` that refers to separate files cannot be read; use `.glb`.
-- Debris between teeth is counted as tooth. On the real scan the blob in the gap between the front teeth becomes part of the grill until it is painted as gum.
+- Polish can take up to 0.05 mm off the wall, and the groove thins the metal between two teeth by its depth (0.3 mm by default, at least 0.4 mm stays). The panel shows the thinnest wall.
+- Only thin loose sheets (under about 1 mm) between teeth are recognised as scan noise and removed. Thicker debris is counted as tooth until it is painted as gum. A film that joins two teeth stays, because it may be a real contact.
+- The gum line is the crease between tooth and gum. Where a scan shows no crease, for example on worn or swollen gum, the line is an interpolation: check it and correct it with Paint or Border as curve.
 - Tooth numbers count from the middle. A missing tooth is not noticed, so correct the numbers by hand. The back edge of the last molars is the least certain border.
 - The smallest clearance is below the setting in sharp creases, because of the size of the grid. A finer *Detail* reduces this.
 - The report under the object describes the grill when it was made. After sculpting or moving it, use *Check the fit* for current numbers.

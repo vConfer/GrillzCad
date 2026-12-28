@@ -20,7 +20,7 @@ Each phase ends with working, tested tools. What is done and what is known to be
 
 ## Phase 2: dental modeling (how it works)
 
-1. **Segmentation** (`geometry/segmentation.py`): the scan is levelled, the ridge of the crowns gives the arch curve, and cross-sections along it give the folds between teeth. Dynamic programming picks the borders; regions then grow over the surface and stop at creases.
+1. **Segmentation** (`geometry/segmentation.py`): the scan is levelled, the ridge of the crowns gives the arch curve, and cross-sections along it give the folds between teeth. Dynamic programming picks the borders; tooth and gum then spread over the surface like heat, held back by creases (`geometry/creases.py`), first from sure areas and then in a narrowing band round the border. The result is interpolated on the full scan, so the line does not follow triangles. Thin sheets with a free edge between teeth are cut off and the hole is patched.
 2. **Labels**: every vertex carries a small number, a tooth on a scan or the inner surface and rim on a grill. Operations pass labels on to new meshes, so remeshing keeps them.
 3. **Shell** (`geometry/shell.py`): a distance field around the scan, not a scaled copy. Inner surface = scan + clearance with undercuts filled along the insertion direction; outer surface = inner surface + wall.
 4. **Locked inner surface**: brushes skip vertices labelled as inner.

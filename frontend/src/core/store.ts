@@ -28,7 +28,7 @@ export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'mea
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
 
 export interface TeethTool {
-  arch: Arch; sensitivity: number; numbering: Numbering
+  arch: Arch; sensitivity: number; /** cut off scan noise between the teeth */ clean: boolean; numbering: Numbering
   tool: 'select' | 'paint' | 'split'; radius: number; paint: 'tooth' | 'new' | 'gum'
   /** labels picked on object `of` */
   selected: number[]; of: string | null
@@ -150,7 +150,7 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
   brushes: Object.fromEntries(BRUSHES.map((b) => [b, brushDefaults(b)])) as Record<BrushId, BrushSettings>,
   symmetry: [false, false, false], gizmoSpace: 'world', snap: false, view: loadView(),
   slice: { axis: 1, offset: 0, keep: 'both' }, boolean: { kind: 'subtract', keep: true, live: true },
-  teeth: { arch: 'upper', sensitivity: 0.5, numbering: 'fdi', tool: 'select', radius: 1.5, paint: 'tooth', selected: [], of: null },
+  teeth: { arch: 'upper', sensitivity: 0.5, clean: true, numbering: 'fdi', tool: 'select', radius: 1.5, paint: 'tooth', selected: [], of: null },
   shell: DEFAULT_SHELL, curve: null, outline: null, cut: { shape: 'lasso', keep: 'outside' },
   curveTool: { width: 0.5, height: 0.3, profile: 'flat', place: 'centre', rounding: 0.1, depth: 1.5 },
   fit: { grill: null, scan: null, tilt_front: 0, tilt_side: 0, of: null, show: 'clearance', low: 0.03, high: 0.15, wall: 0.5, grip: 0.12, lift: 0,

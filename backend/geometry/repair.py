@@ -136,6 +136,15 @@ def _planar_cap(p, loop):
     return loop[tri]
 
 
+def close_loop(v, loop):
+    """Extra vertices (none or one in the middle) and triangles that close an open outline."""
+    p = v[loop].astype(np.float64)
+    cap = _planar_cap(p, loop)
+    if cap is None or len(loop) < 4:
+        return p.mean(axis=0)[None], _fan(loop, len(v))
+    return np.zeros((0, 3)), cap
+
+
 def fill_holes(v, f, max_length=None):
     """
     Close holes whose outline is at most `max_length` mm (None = all).
