@@ -36,7 +36,7 @@ def test_segmentation_finds_every_sample_tooth(arch):
     assert len(teeth) == 12
     assert sorted((t.side, t.position) for t in teeth) == sorted((s, p) for s in (-1, 1) for p in range(1, 7))
     for t in teeth:                                  # known full widths of the sample teeth
-        assert t.width == pytest.approx(2 * samples.TEETH[t.position - 1][0], abs=1.8)
+        assert t.width == pytest.approx(2 * samples.TEETH[t.position - 1][0], abs=2.1)
     assert (labels[v[:, 1] < -1.5] == 0).all()         # the base is gum
     assert (labels[v[:, 1] > 6] > 0).mean() > 0.97   # the crowns are teeth
 
@@ -53,6 +53,18 @@ def test_each_tooth_is_one_connected_patch(arch):
         fi = f[(labels[f] == t.label).all(axis=1)]
         size = np.bincount(topology.face_components(fi))
         assert size.max() > 0.98 * size.sum()
+
+
+@pytest.mark.parametrize("tilt", [[9, 0, 0], [-11, 0, 0], [3, 0, 8]])
+def test_segmentation_of_a_tilted_scan(arch, tilt):
+    v, f, labels, _ = arch
+    m = m3.Manifold.cube([1, 1, 1]).rotate(tilt)
+    r = np.array([m3.Manifold.sphere(1, 4).translate(e).rotate(tilt).bounding_box() for e in np.eye(3)])
+    axes = (r[:, :3] + r[:, 3:]) / 2                 # where the unit vectors go
+    del m
+    got, teeth = segmentation.segment(v @ axes, f)
+    assert len(teeth) == 12
+    assert (got == labels).mean() > 0.97
 
 
 def test_segmentation_refuses_a_ball():

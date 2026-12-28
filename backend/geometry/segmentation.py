@@ -98,7 +98,9 @@ def arch_curve(v):
         radius[k] = (w * r[m]).sum() / max(w.sum(), 1e-9)
     if np.isfinite(top).sum() < 40:
         raise SegmentationError("No dental arch was found in this object.")
-    ok = top > np.median(top[np.isfinite(top)]) - 3.5
+    some = np.isfinite(top)
+    a = np.stack([radius * np.sin(b), radius * np.cos(b), np.ones(len(b))], 1)
+    ok = some & (top - a @ _robust_fit(a[some], top[some], 1.5) > -3.5)      # allows for a tilted scan
     run, _ = ndimage.label(ndimage.binary_closing(ok, iterations=3))
     main = np.bincount(run)[1:].argmax() + 1
     w = (ok & (run == main)).astype(float)
@@ -118,6 +120,34 @@ def arch_curve(v):
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
     middle = np.where(np.abs(pts[:, 0] - c[0]) < 8, pts[:, 1], -np.inf).argmax()
     return pts, s - s[middle]
+
+
+def _robust_fit(a, y, scale):
+    """Least squares that ignores outliers, such as the ends of a scan where no teeth stand."""
+    w = np.ones(len(y))
+    for _ in range(15):
+        c = np.linalg.lstsq(a * w[:, None], y * w, rcond=None)[0]
+        w = 1 / (1 + ((y - a @ c) / scale) ** 2)
+    return c
+
+
+def _level(v, pts):
+    """Rotation that brings the plane through the crown tops level. Scans rarely lie perfectly flat."""
+    dist, q = cKDTree(pts).query(v[:, [0, 2]])
+    near = dist < 4
+    bins = q // 100
+    top = np.full(bins.max() + 1, -np.inf)
+    np.maximum.at(top, bins[near], v[near, 1])
+    k = np.flatnonzero(np.isfinite(top))
+    a = np.c_[pts[np.minimum(k * 100 + 50, len(pts) - 1)], np.ones(len(k))]
+    c = _robust_fit(a, top[k], 0.8)
+    n = np.array([-c[0], 1, -c[1]])
+    n /= np.linalg.norm(n)
+    if n[1] < np.cos(np.radians(25)):
+        return np.eye(3)
+    x = np.cross(n, [0, 0, 1.0])
+    x /= np.linalg.norm(x)
+    return np.stack([x, n, np.cross(x, n)])
 
 
 def _profiles(surf, pts, s):
@@ -202,17 +232,27 @@ def _boundaries(score, first, last, sensitivity):
 
 
 def _trim_ends(cuts, p, floor):
-    """Scans go on behind the last tooth. That ridge is lower than the teeth and has no bulging cheek side."""
+    """
+    Scans go on behind the last tooth: a lower ridge without a bulging cheek side, and sometimes
+    a flap of cheek after it. Drop such a ridge together with everything behind it.
+    """
     height = p["top"] - floor
     usual = np.median(height[cuts[0]:cuts[-1]])
-
-    def ridge(a, b):
-        return height[a:b].mean() < 0.85 * usual and np.percentile(p["cheek"][a:b], 10) > -0.1
-
-    while len(cuts) > 2 and ridge(cuts[0], cuts[1]):
-        cuts = cuts[1:]
-    while len(cuts) > 2 and ridge(cuts[-2], cuts[-1]):
-        cuts = cuts[:-1]
+    ridge = [height[a:b].mean() < 0.9 * usual and np.percentile(p["cheek"][a:b], 10) > -0.15
+             for a, b in zip(cuts[:-1], cuts[1:])]
+    n, first, last = len(ridge), 0, len(ridge)
+    for k in range(min(3, n // 3)):
+        if ridge[k]:
+            first = k + 1
+        if ridge[n - 1 - k]:
+            last = n - 1 - k
+    cuts = cuts[first:last + 1].copy()
+    # a groove across the last molar can look like its end: go on while the crown stays high
+    for end, step in ((0, -1), (-1, 1)):
+        inner = cuts[1] if end == 0 else cuts[-2]
+        while abs(cuts[end] - inner) * STEP < 10 and 0 < cuts[end] < len(height) - 1 \
+                and height[cuts[end] + step] > 0.86 * usual and abs(cuts[end] - inner) * STEP >= 5.5 and len(cuts) > 9:
+            cuts[end] += step
     return cuts
 
 
@@ -254,8 +294,14 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
     """Labels per vertex (0 = gum, 1.. = teeth from -X round the front to +X) and a list of Tooth."""
     progress(0.05, "Preparing the scan")
     wv, wf = work_mesh(v, f)
-    surf = Surface(wv, wf)
-    progress(0.4, "Following the arch")
+    progress(0.3, "Following the arch")
+    turn = np.eye(3)
+    for _ in range(3):
+        level = _level(wv @ turn.T, arch_curve(wv @ turn.T)[0])
+        turn = level @ turn
+        if level[1, 1] > np.cos(np.radians(0.3)):
+            break
+    surf = Surface(wv @ turn.T, wf)
     pts, s = arch_curve(surf.v)
     p = _profiles(surf, pts, s)
     floor = np.percentile(surf.v[:, 1], 2)
@@ -279,7 +325,7 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
     labels[labels == len(cuts)] = 0
     labels = clean_labels(surf, labels)
     progress(0.8, "Transferring to the full scan")
-    _, near = cKDTree(surf.v).query(v, workers=-1)
+    _, near = cKDTree(wv).query(v, workers=-1)
     full = labels[near].astype(np.uint8)
     # teeth
     where = s[0] + cuts * STEP
@@ -292,7 +338,7 @@ def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
             continue
         top = m & (p["depth"] < 3)
         side = -1 if k <= split else 1
-        teeth.append(Tooth(k, surf.v[top if top.any() else m].mean(axis=0), float(where[k] - where[k - 1]), side,
+        teeth.append(Tooth(k, surf.v[top if top.any() else m].mean(axis=0) @ turn, float(where[k] - where[k - 1]), side,
                            int(split - k + 1) if side < 0 else int(k - split),
                            float(np.clip(min(strength[k - 1], strength[k]) / 1.2, 0, 1))))
     return full, teeth
