@@ -1,0 +1,374 @@
+"""
+Stones packed on a curved surface.
+
+An area is unrolled to a chart, a pattern is laid on it, and then the stones are pushed apart
+until the real distances between their girdles in space are right. So the spacing holds on
+the curved metal, not only on the flat map, and nothing is projected along one direction.
+"""
+import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from backend.geometry import topology
+from backend.geometry.charts import Chart, ChartError, largest_piece
+from backend.geometry.segmentation import Surface
+from backend.geometry.shell import INNER
+
+TOLERANCE = 0.004
+
+
+# ---- areas ------------------------------------------------------------------------------------
+def outward(v, labels=None, scan_v=None, scan_labels=None):
+    """Horizontal direction away from the middle of the arch, for every vertex."""
+    ref = v if scan_v is None else scan_v[scan_labels > 0]
+    back = ref[:, 2].min() - 5
+    cx = (ref[:, 0].min() + ref[:, 0].max()) / 2 if np.ptp(ref[:, 0]) > 25 else 0.0
+    d = np.stack([v[:, 0] - cx, np.zeros(len(v)), v[:, 2] - back], 1)
+    return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+
+
+def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.45):
+    """
+    The front of the metal over each tooth. v, scan_v in the same (world) coordinates.
+    Returns {tooth label: faces}. The groove between two teeth lies on the border.
+    """
+    surf = Surface(v, f)
+    n = surf.smooth(surf.n, 3)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    teeth = [t for t in np.unique(scan_labels) if t]
+    if not teeth:
+        raise ChartError("The scan has no teeth marked.")
+    out = np.zeros_like(v)
+    # each tooth has its own front: from the middle of the arch through the tooth
+    sv, sl = scan_v[scan_labels > 0], scan_labels[scan_labels > 0]
+    _, k = cKDTree(sv).query(v, workers=-1)
+    near = sl[k]
+    whole = outward(np.array([sv[sl == t].mean(axis=0) for t in teeth]), scan_v=scan_v, scan_labels=scan_labels)
+    for t, o in zip(teeth, whole):
+        out[near == t] = o
+    facing = np.einsum("ij,ij->i", n, out)
+    free = labels != INNER if labels is not None and labels.any() else np.ones(len(v), bool)
+    front = surf.smooth((free & (facing > lean)).astype(float), 3) > 0.5
+    return {int(t): _piece(f, front & free & (near == t)) for t in teeth if (front & free & (near == t)).sum() > 30}
+
+
+def _piece(f, chosen):
+    sel = f[chosen[f].all(axis=1)]
+    return largest_piece(sel) if len(sel) else sel
+
+
+def around(v, f, labels, seed, fold=0.75, radius=30.0):
+    """
+    The even area around a point, for metal without a scan: it ends at folds, such as the groove
+    between two teeth, at edges, and at the fitting surface.
+    """
+    surf = Surface(v, f)
+    rounds = int(np.clip((0.35 / np.median(surf.length)) ** 2, 1, 25))
+    n = surf.smooth(surf.n, rounds)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    bend = np.einsum("ij,ij->i", n[surf.j] - n[surf.i], surf.d) / surf.length ** 2
+    hollow = surf.smooth(surf.per_vertex(-bend), 2)
+    start = np.linalg.norm(v - seed, axis=1).argmin()
+    ok = (hollow < fold) & (n @ n[start] > 0.3) & (np.linalg.norm(v - seed, axis=1) < radius)
+    if labels is not None:
+        ok &= labels != INNER
+    sel = f[ok[f].all(axis=1)]
+    if not len(sel):
+        return sel
+    part = topology.face_components(sel)
+    return sel[part == part[np.linalg.norm(v[sel].mean(axis=1) - seed, axis=1).argmin()]]
+
+
+# ---- packing ------------------------------------------------------------------------------------
+class Field:
+    """A chart prepared for stones of one size."""
+
+    def __init__(self, chart: Chart, d, girdle_depth, pitch, margin, blocked=None):
+        """margin: girdle centre to the edge of the area. blocked: (points (n,3), distance to keep (n,)) of stones that stay."""
+        chart.calm_normals(0.3 * d)
+        self.chart, self.pitch, self.margin, self.depth = chart, pitch, margin, girdle_depth
+        self.edge = chart.edge_distance()
+        self.room = self.edge - margin
+        self.slope = np.stack(np.gradient(ndimage.gaussian_filter(self.edge, 2), chart.pitch), -1)
+        girdle = chart.p - girdle_depth * chart.n
+        self.girdle = girdle
+        du, dv = (ndimage.gaussian_filter(np.gradient(girdle, chart.pitch, axis=k), (1, 1, 0)) for k in (0, 1))
+        self.table = np.concatenate([girdle, du, dv, self.room[..., None], self.slope], -1)
+        self.blocked = blocked if blocked is not None and len(blocked[0]) else None
+
+    def read(self, q):
+        """Girdle point, its change along u and v, room to the edge, and the way inwards; bilinear."""
+        t, (h, w) = self.table, self.table.shape[:2]
+        c = (q - self.chart.lo) / self.chart.pitch
+        i, j = np.clip(c[:, 0], 0, h - 1.001), np.clip(c[:, 1], 0, w - 1.001)
+        a, b = i.astype(int), j.astype(int)
+        i, j = (i - a)[:, None], (j - b)[:, None]
+        x = (t[a, b] * (1 - j) + t[a, b + 1] * j) * (1 - i) + (t[a + 1, b] * (1 - j) + t[a + 1, b + 1] * j) * i
+        return x[:, :3], x[:, 3:6], x[:, 6:9], x[:, 9], x[:, 10:12]
+
+    def at(self, q):
+        return self.read(q)[0]
+
+    def spread(self, q, rounds, target=1.0, trial=None):
+        """
+        Push stones apart until they are `target` pitches from each other, keeping them inside.
+        trial: number of the layout each stone belongs to, to work on many layouts at once.
+        """
+        q = q.copy()
+        want = self.pitch * target
+        apart = 0 if trial is None else np.outer(trial, [1000.0, 0, 0])
+        for _ in range(rounds):
+            c, a, b, room, _ = self.read(q)
+            move = np.zeros_like(c)
+            far = c + apart
+            pairs = cKDTree(far).query_pairs(want, output_type="ndarray") if len(c) > 1 else []
+            if len(pairs):
+                d = far[pairs[:, 0]] - far[pairs[:, 1]]
+                l = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+                push = ((want - l) * 0.5 / l)[:, None] * d
+                for k in range(3):
+                    move[:, k] = np.bincount(pairs[:, 0], push[:, k], len(c)) - np.bincount(pairs[:, 1], push[:, k], len(c))
+            if self.blocked is not None:
+                p, keep = self.blocked
+                hit, who = _near(c, p, keep)
+                d = c[hit] - p[who]
+                l = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+                np.add.at(move, hit, (np.maximum(keep[who] - l, 0) / l)[:, None] * d)
+            step = np.stack([(a * move).sum(1), (b * move).sum(1)], 1)
+            l = np.linalg.norm(step, axis=1, keepdims=True)
+            q += step * np.minimum(1, 0.25 * self.pitch / np.maximum(l, 1e-9)) * 0.8
+            for _ in range(2):                                     # back inside the margin
+                _, _, _, room, g = self.read(q)
+                if room.min() >= 0:
+                    break
+                q += g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 0.2) * np.clip(-room, 0, 0.5)[:, None]
+        return q
+
+    def allowed(self, q):
+        """Stones that fit the area, keep off the others, and off each other; worst ones are dropped first."""
+        ok = self.read(q)[3] > -0.02
+        q = q[ok]
+        c = self.at(q)
+        if self.blocked is not None and len(q):
+            hit, _ = _near(c, self.blocked[0], self.blocked[1] - TOLERANCE)
+            free = np.ones(len(q), bool)
+            free[hit] = False
+            q, c = q[free], c[free]
+        while len(q) > 1:
+            pairs = cKDTree(c).query_pairs(self.pitch - TOLERANCE, output_type="ndarray")
+            if not len(pairs):
+                break
+            lack = self.pitch - np.linalg.norm(c[pairs[:, 0]] - c[pairs[:, 1]], axis=1)
+            worst = np.bincount(pairs.ravel(), np.repeat(lack, 2), len(q)).argmax()
+            q, c = np.delete(q, worst, 0), np.delete(c, worst, 0)
+        return q
+
+    def evenness(self, q):
+        """Mean lack of closeness to the neighbours, 0 = every stone touches six others or the edge."""
+        if len(q) < 3:
+            return 1.0
+        d, _ = cKDTree(self.at(q)).query(self.at(q), k=min(5, len(q)))
+        return float(np.mean(d[:, 1:] / self.pitch - 1))
+
+    def widest(self, q):
+        """The free spot farthest from every stone, and that distance in pitches."""
+        c = self.chart
+        spots = np.argwhere(self.room > 0)[:: max(1, int((self.room > 0).sum() // 4000))]
+        if not len(spots):
+            return None, 0.0
+        uv = c.lo + spots * c.pitch
+        g = self.girdle[spots[:, 0], spots[:, 1]]
+        d = cKDTree(self.at(q)).query(g, workers=-1)[0] if len(q) else np.full(len(uv), 9.0 * self.pitch)
+        if self.blocked is not None:
+            p, keep = self.blocked
+            hit, who = _near(g, p, keep + self.pitch)
+            far = np.full(len(g), np.inf)
+            np.minimum.at(far, hit, np.linalg.norm(g[hit] - p[who], axis=1) - keep[who] + self.pitch)
+            d = np.minimum(d, far)
+        k = d.argmax()
+        return uv[k], d[k] / self.pitch
+
+
+def _near(c, p, keep):
+    """Pairs (index into c, index into p) closer than keep."""
+    if not len(c) or not len(p):
+        return np.zeros(0, int), np.zeros(0, int)
+    m = cKDTree(c).sparse_distance_matrix(cKDTree(p), float(keep.max()), output_type="ndarray")
+    ok = m["v"] < keep[m["j"]]
+    return m["i"][ok], m["j"][ok]
+
+
+def _top_up(field, q, tries=3):
+    """Put more stones where the widest gaps are, as long as the others can make room."""
+    fails = 0
+    while fails < tries:
+        spot, gap = field.widest(q)
+        if spot is None or gap < 0.72:
+            break
+        more = field.allowed(field.spread(np.vstack([q, spot]), 90))
+        if len(more) > len(q):
+            q, fails = more, 0
+        else:
+            fails = tries if gap < 0.85 else fails + 1
+            if fails < tries:                        # shake a little and try again
+                q2 = field.allowed(field.spread(q, 40, 1.03))
+                q = q2 if len(q2) == len(q) else q
+    return q
+
+
+def _lattice(field, a, b, row, col, angle):
+    c = field.chart
+    size = (np.array(field.edge.shape) * c.pitch).max()
+    n = int(size / min(row, col)) + 3
+    i, j = np.meshgrid(np.arange(-n, n + 1), np.arange(-n, n + 1), indexing="ij")
+    q = np.stack([(j + 0.5 * (i % 2) + a) * col, (i + b) * row], -1).reshape(-1, 2)
+    s, k = np.sin(angle), np.cos(angle)
+    q = q @ np.array([[k, s], [-s, k]])
+    inside = field.read(q)[3] > -0.3 * field.pitch
+    hi = c.lo + np.array(field.edge.shape) * c.pitch
+    return q[inside & (q > c.lo).all(1) & (q < hi).all(1)]
+
+
+def staggered(field, angle=0.0):
+    """Pavé: every row sits in the gaps of the row before it."""
+    p = field.pitch
+    trials = [_lattice(field, a, b, tight * p * np.sqrt(0.75), tight * p, angle + turn)
+              for turn in (0, np.pi / 6) for tight in (0.92, 0.96, 1.0) for b in np.arange(4) / 4 for a in (0, 0.25, 0.5, 0.75)]
+    who = np.repeat(np.arange(len(trials)), [len(t) for t in trials])
+    if not len(who):
+        return np.zeros((0, 2))
+    every = field.spread(np.vstack(trials), 60, trial=who)
+    best = []
+    for k in range(len(trials)):
+        q = field.allowed(every[who == k])
+        best.append((len(q), -field.evenness(q), -k, q))
+    best.sort(key=lambda x: x[:3], reverse=True)
+    out = []
+    for *_, q in best[:3]:
+        q = _top_up(field, q)
+        out.append((len(q), -field.evenness(q), len(out), q))
+    q = max(out, key=lambda x: x[:3])[3]
+    even = field.allowed(field.spread(q, 60, 1.02))             # spread the last slack evenly
+    return even if len(even) == len(q) else q
+
+
+def rows(field, angle=0.0):
+    """Straight rows from edge to edge: rows share the height evenly, stones share each row evenly."""
+    c, p = field.chart, field.pitch
+    s, k = np.sin(angle), np.cos(angle)
+    turn = np.array([[k, s], [-s, k]])
+    spots = c.lo + np.argwhere(field.room > 0) * c.pitch
+    if not len(spots):
+        return np.zeros((0, 2))
+    w = spots @ turn.T
+    lo, hi = w[:, 1].min(), w[:, 1].max()
+    best = None
+    for start in lo + (np.arange(8) + 0.5) / 8 * p:
+        q = [_row(field, turn, y, w[:, 0].min(), w[:, 0].max()) for y in np.arange(start, hi, p * 1.005)]
+        if not q:
+            continue
+        q = field.allowed(field.spread(np.vstack(q), 25))
+        rank = (len(q), -abs((lo + hi) / 2 - ((q @ turn.T)[:, 1].mean() if len(q) else 0)))
+        if best is None or rank > best[0]:
+            best = (rank, q)
+    return best[1] if best else _row(field, turn, (lo + hi) / 2, w[:, 0].min(), w[:, 0].max())
+
+
+def _row(field, turn, y, x0, x1):
+    p = field.pitch
+    x = np.arange(x0, x1 + 0.02, 0.02)
+    line = np.stack([x, np.full(len(x), y)], 1) @ turn
+    run, count = ndimage.label(field.read(line)[3] > -0.01)
+    out = [np.zeros((0, 2))]
+    for r in range(1, count + 1):
+        q = line[run == r]
+        at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(field.at(q), axis=0), axis=1))]
+        m = int((at[-1] + 0.03) / (p * 1.003)) + 1
+        stops = np.linspace(0, at[-1], m) if m > 1 else [at[-1] / 2]
+        out.append(np.stack([np.interp(stops, at, q[:, k]) for k in range(2)], 1))
+    return np.vstack(out)
+
+
+def outline_rows(field, angle=0.0):
+    """Rows that run around the area, following its edge, until the middle is full."""
+    from skimage.measure import find_contours
+    c, p = field.chart, field.pitch
+    fixed = np.zeros((0, 2))
+    smooth = ndimage.gaussian_filter(field.room, 2)
+    level = 0.0
+    top = field.room.max()
+    while level <= top:
+        for line in find_contours(smooth, max(level, 0.01)):
+            closed = np.allclose(line[0], line[-1])
+            q = c.lo + line * c.pitch
+            g = field.at(q)
+            at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+            if at[-1] < 2 * p:
+                continue
+            n = int(at[-1] / (p * 1.01)) + (0 if closed else 1)
+            best = None
+            for shift in np.arange(12) / 12 if closed else (0,):
+                stops = (np.arange(n) + shift) * at[-1] / n if closed else np.linspace(0, at[-1], n)
+                ring = np.stack([np.interp(stops, at, q[:, k]) for k in range(2)], 1)
+                gap = np.inf
+                if len(fixed):
+                    gap = cKDTree(field.at(fixed)).query(field.at(ring))[0].min()
+                if best is None or gap > best[0]:
+                    best = (gap, ring)
+            fixed = np.vstack([fixed, best[1]])
+        level += p * 0.93
+    q = field.allowed(field.spread(fixed, 60))
+    return _top_up(field, q)
+
+
+PATTERNS = {"pave": staggered, "rows": rows, "outline": outline_rows}
+
+
+def fill(v, f, d, gem, seat, margin, pattern="pave", angle=0.0, stay=None, up=(0, 1, 0)):
+    """
+    Fill the faces f of the mesh with stones of diameter d. margin: metal left between a seat and the edge.
+    stay: (girdle points, diameters) of stones that keep their place. Returns points, normals, chart.
+    """
+    chart = Chart(v, f, up)
+    if chart.flipped > 0.02:
+        raise ChartError("This area is too strongly curved to be filled in one go. Fill it in parts.")
+    pitch = 2 * seat.radius(d) + seat.metal
+    blocked = None
+    if stay is not None and len(stay[0]):
+        blocked = (np.asarray(stay[0], float), np.array([seat.radius(x) for x in stay[1]]) + seat.radius(d) + seat.metal)
+    field = Field(chart, d, seat.girdle_depth(d, gem), pitch, margin + seat.radius(d), blocked)
+    if field.room.max() <= 0:
+        return np.zeros((0, 3)), np.zeros((0, 3)), chart
+    q = PATTERNS[pattern](field, np.radians(angle))
+    p, n = chart.lift(q)
+    return p, n, chart
+
+
+def along(points, closed, near, d, gem, seat, spread_out=True):
+    """Stones in a row on a drawn curve. near: shell.Nearest of the object."""
+    from backend.geometry.curves import resample
+    line = resample(points, closed, 0.02)
+    _, face, bary = near.query(line)
+    n = near.interpolate(near.n, face, bary)
+    p = near.interpolate(near.v, face, bary)
+    k = max(1, int(0.3 * d / 0.02))
+    n = ndimage.uniform_filter1d(n, 2 * k + 1, axis=0, mode="wrap" if closed else "nearest")
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    g = p - n * seat.girdle_depth(d, gem)
+    pitch = 2 * seat.radius(d) + seat.metal
+    at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.vstack([g, g[:1]]) if closed else g, axis=0), axis=1))]
+    total = at[-1]
+    if closed:
+        at = at[:-1]
+    # chords are shorter than the curve, so walk it until the straight distances are right
+    for extra in np.arange(0, 0.6, 0.01):
+        step = pitch * (1 + extra)
+        count = int(total / step) + (0 if closed else 1)
+        if count < 1:
+            break
+        gap = total / count if closed else (total / (count - 1) if spread_out and count > 1 else step)
+        stops = np.arange(count) * gap
+        k = np.searchsorted(at, stops).clip(0, len(g) - 1)
+        if count < 2 or len(cKDTree(g[k]).query_pairs(pitch - TOLERANCE)) == 0:
+            return p[k], n[k]
+    return p[:1], n[:1]

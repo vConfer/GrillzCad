@@ -1,4 +1,5 @@
 """FastAPI application: job API, project storage, and the built frontend."""
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import __version__, protocol
+from backend.fonts import FontError, FontStore
 from backend.jobs import JobManager
 from backend.ops import OP_NAMES
 from backend.projects import ProjectError, ProjectStore
@@ -26,6 +28,8 @@ def create_app(data_dir=None, extra_origins=(), dist: Path = DIST) -> FastAPI:
 
     app = FastAPI(title="Grand Couer CAD", version=__version__, lifespan=lifespan)
     store = ProjectStore(data_dir)
+    os.environ["GCAD_DATA_DIR"] = str(store.root)      # the worker process looks for the user's fonts there
+    fonts = FontStore(store.root)
 
     # The server is only for this computer. The Host check stops DNS rebinding and
     # the Origin check stops other web pages from posting to it.
@@ -43,6 +47,10 @@ def create_app(data_dir=None, extra_origins=(), dist: Path = DIST) -> FastAPI:
 
     @app.exception_handler(ProjectError)
     async def bad_project(_, e):
+        return JSONResponse({"detail": str(e)}, 400)
+
+    @app.exception_handler(FontError)
+    async def bad_font(_, e):
         return JSONResponse({"detail": str(e)}, 400)
 
     @app.exception_handler(protocol.ProtocolError)
@@ -127,6 +135,16 @@ def create_app(data_dir=None, extra_origins=(), dist: Path = DIST) -> FastAPI:
     def drop_autosave():
         store.clear_autosave()
         return {"ok": True}
+
+    # ---- fonts -------------------------------------------------------
+    @app.get("/api/fonts")
+    def list_fonts():
+        return {"fonts": fonts.list()}
+
+    @app.put("/api/fonts/{name}")
+    async def add_font(name: str, request: Request):
+        data = await request.body()
+        return await run_in_threadpool(fonts.add, name, data)
 
     # ---- interface ---------------------------------------------------
     if (dist / "index.html").exists():
