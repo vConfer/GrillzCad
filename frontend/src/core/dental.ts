@@ -4,6 +4,7 @@ import { runOp, type MeshReport } from './api'
 import {
   centred, encode, job, lockedCheck, make, meshAt, meshTool, replaceWith, uniqueName, update, type MeshObject,
 } from './actions'
+import { resnap } from './gems'
 import { createMesh } from './meshFactory'
 import type { MeshData } from './meshData'
 import {
@@ -168,16 +169,19 @@ export function pickFront(perSide: number) {
 }
 
 // ---- grill ---------------------------------------------------------------------------------
+/** What the backend needs to build a grill over these teeth. */
+export function shellParams(o: MeshObject, s: ShellSettings, teeth: number[]) {
+  const m = new Matrix4().fromArray(o.matrix), at = new Map(labelSpots(o.mesh).map((x) => [x.label, new Vector3(...x.center).applyMatrix4(m)]))
+  const all = [...at.values()], cx = all.reduce((a, c) => a + c.x, 0) / all.length, back = Math.min(...all.map((c) => c.z)) - 5
+  const order = [...at.keys()].sort((a, b) => Math.atan2(at.get(a)!.x - cx, at.get(a)!.z - back) - Math.atan2(at.get(b)!.x - cx, at.get(b)!.z - back))
+  return { ...s, teeth, order, direction: directionOf(s.tilt_front, s.tilt_side),
+    border_width: s.border ? s.border_width : 0, border_height: s.border ? s.border_height : 0 }
+}
 export async function createGrill() {
   const o = activeMesh(), r = teethOf(o), teeth = pickedTeeth(o)
   if (!o || !r) return toast('info', 'Select the scan and find its teeth first.')
   if (!teeth.length) return toast('info', 'Pick the teeth to cover first.')
-  const s = get().shell, e = encode([o])
-  const m = new Matrix4().fromArray(o.matrix), at = new Map(labelSpots(o.mesh).map((x) => [x.label, new Vector3(...x.center).applyMatrix4(m)]))
-  const all = [...at.values()], cx = all.reduce((a, c) => a + c.x, 0) / all.length, back = Math.min(...all.map((c) => c.z)) - 5
-  const order = [...at.keys()].sort((a, b) => Math.atan2(at.get(a)!.x - cx, at.get(a)!.z - back) - Math.atan2(at.get(b)!.x - cx, at.get(b)!.z - back))
-  const params = { ...s, teeth, order, direction: directionOf(s.tilt_front, s.tilt_side),
-    border_width: s.border ? s.border_width : 0, border_height: s.border ? s.border_height : 0 }
+  const s = get().shell, e = encode([o]), params = shellParams(o, s, teeth)
   const x = await job('Building the grill', async (c) => {
     const x = await runOp<{ report: ShellReport; direction: number[] }>('grill_shell', { ...e.meta, params }, e.arrays, c)
     const [v, centre] = centred(x.arrays.v0 as Float32Array)
@@ -186,11 +190,12 @@ export async function createGrill() {
   }, [o])
   if (!x) return
   const tilt = tiltOf(x.direction), rounded = { tilt_front: Math.round(tilt.front * 10) / 10, tilt_side: Math.round(tilt.side * 10) / 10 }
-  const regions: Regions = { kind: 'shell', locked: true, report: x.report, source: o.id, direction: x.direction,
+  const regions: Regions = { kind: 'shell', locked: true, report: x.report, source: o.id, direction: x.direction, covered: teeth,
     settings: { ...s, ...rounded } }
   // a grill from the same scan that was not worked on since is replaced; anything else is kept
   const old = get().objects.find((g) => g.regions?.kind === 'shell' && g.regions.source === o.id && g.regions.report && g.mesh?.version === 0 && g.id === lastGrill)
-  const g = make({ name: old?.name ?? uniqueName('Grill'), mesh: x.mesh, matrix: x.matrix, material: old?.material ?? 'yellow', regions })
+  const g = make({ name: old?.name ?? uniqueName('Grill'), mesh: x.mesh, matrix: x.matrix, material: old?.material ?? 'yellow', regions,
+    setting: old?.setting ? resnap(old.setting, x.mesh, new Matrix4().fromArray(x.matrix).invert().multiply(new Matrix4().fromArray(old.matrix))) : null })
   lastGrill = g.id
   commit(old ? 'Rebuild grill' : 'Create grill', (list) => [...list.filter((y) => y.id !== old?.id), g])
   setShell(rounded)

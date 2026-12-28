@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { addSample } from '../core/actions'
 import { api, type AutosaveInfo } from '../core/api'
+import { startJewelry } from '../core/jewelry'
 import { isDirty, recoverAutosave, startAutosave } from '../core/project'
 import { closeToast, selectedMeshes, set, useStore } from '../core/store'
 import { setViewport, viewport } from '../viewport/instance'
@@ -22,8 +23,8 @@ export function App() {
     const warn = (e: BeforeUnloadEvent) => { if (isDirty()) e.preventDefault() }
     addEventListener('keydown', onKey)
     addEventListener('beforeunload', warn)
-    const stop = startAutosave(() => viewport()?.idle ?? true)
-    return () => { removeEventListener('keydown', onKey); removeEventListener('beforeunload', warn); stop() }
+    const stop = startAutosave(() => viewport()?.idle ?? true), still = startJewelry()
+    return () => { still(); removeEventListener('keydown', onKey); removeEventListener('beforeunload', warn); stop() }
   }, [])
   return (
     <div className={`app ${panels.left ? '' : 'no-left'} ${panels.right ? '' : 'no-right'}`}

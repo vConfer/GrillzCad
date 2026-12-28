@@ -1,12 +1,13 @@
 import { duplicateSelected, groupSelected, isolateSelected, removeSelected, toggleVisible, ungroupSelected } from '../core/actions'
+import { removeItem, removeProngs, removeStones, setStoneTool, settingOf } from '../core/jewelry'
 import { saveProject } from '../core/project'
-import { get, redo, set, setBrush, setView, undo, type Mode } from '../core/store'
+import { activeMesh, get, redo, set, setBrush, setView, undo, type Mode } from '../core/store'
 import { viewport } from '../viewport/instance'
 import { chooseFile, toggleFullscreen } from './TopBar'
 import { lookFrom, type ViewName } from './ViewCube'
 
 const MODES: Record<string, Mode> = { q: 'select', w: 'translate', e: 'rotate', r: 'scale', s: 'sculpt', m: 'measure', b: 'boolean', x: 'slice',
-  t: 'teeth', g: 'grill', c: 'curve', k: 'cut', j: 'fit', v: 'section' }
+  t: 'teeth', g: 'grill', c: 'curve', k: 'cut', j: 'fit', v: 'section', d: 'stones', p: 'prongs', l: 'text' }
 const SIDES: ViewName[] = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom']
 
 export function onKey(e: KeyboardEvent) {
@@ -23,6 +24,8 @@ export function onKey(e: KeyboardEvent) {
     else if (k === 'e') { done(); if (get().objects.length) set({ dialog: { kind: 'export' } }) }
     else if (k === 'd') { done(); void duplicateSelected() }
     else if (k === 'g') { done(); (e.shiftKey ? ungroupSelected : groupSelected)() }
+    else if (k === 'a' && get().mode === 'stones') { done(); setStoneTool({ selected: settingOf(activeMesh()).stones.map((s) => s.id) }) }
+    else if (k === 'a' && get().mode === 'prongs') { done(); set({ prongTool: { ...get().prongTool, selected: settingOf(activeMesh()).prongs.map((s) => s.id) } }) }
     else if (k === 'a') { done(); set({ selection: get().objects.filter((o) => o.mesh).map((o) => o.id) }) }
     return
   }
@@ -42,12 +45,20 @@ export function onKey(e: KeyboardEvent) {
         const { fit } = get()
         return set({ fit: { ...fit, radius: Math.min(8, Math.max(0.2, fit.radius * (k === '[' ? 1 / 1.15 : 1.15))) } })
       }
+      if (get().mode === 'stones') return setStoneTool({ radius: Math.min(8, Math.max(0.1, get().stoneTool.radius * (k === '[' ? 1 / 1.15 : 1.15))) })
       const b = get().brushes[get().brush]
       return setBrush({ radius: Math.min(20, Math.max(0.1, b.radius * (k === '[' ? 1 / 1.15 : 1.15))) })
     }
     case 'h': return get().selection.forEach(toggleVisible)
     case 'i': return isolateSelected()
-    case 'delete': case 'backspace': return removeSelected()
+    case 'delete': case 'backspace': {
+      // while working on stones, prongs or text the key never deletes the metal under them
+      const { mode, stoneTool, prongTool, textTool } = get()
+      if (mode === 'stones') return removeStones(stoneTool.selected)
+      if (mode === 'prongs') return removeProngs(prongTool.selected)
+      if (mode === 'text') return textTool.selected ? removeItem(textTool.selected) : undefined
+      return removeSelected()
+    }
     case '?': return set({ dialog: { kind: 'shortcuts' } })
     case 'f11': done(); return toggleFullscreen()
     case 'tab': {

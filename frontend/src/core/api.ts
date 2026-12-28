@@ -65,6 +65,9 @@ export const api = {
   save: async (name: string, data: Uint8Array<ArrayBuffer>, overwrite: boolean) =>
     (await call(`${project(name)}?overwrite=${overwrite}`, { method: 'PUT', body: data })).json() as Promise<{ path: string }>,
   remove: (name: string) => call(project(name), { method: 'DELETE' }),
+  fonts: async (): Promise<{ id: string; name: string; source: 'bundled' | 'own' | 'system' }[]> => (await (await call('/api/fonts')).json()).fonts,
+  addFont: async (name: string, data: ArrayBuffer): Promise<{ id: string; name: string }> =>
+    (await call(`/api/fonts/${encodeURIComponent(name)}`, { method: 'PUT', body: data })).json(),
   loadAutosave: async () => (await call('/api/autosave')).arrayBuffer(),
   saveAutosave: (data: Uint8Array<ArrayBuffer>) => call('/api/autosave', { method: 'PUT', body: data }),
   dropAutosave: () => call('/api/autosave', { method: 'DELETE' }),

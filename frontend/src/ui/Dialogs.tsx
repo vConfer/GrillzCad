@@ -165,8 +165,9 @@ function ShapeDialog() {
 const KEYS: [string, [string, string][]][] = [
   ['View', [['Right-drag, Alt+drag, or drag empty space', 'Orbit'], ['Middle-drag, Shift+right-drag', 'Pan'], ['Wheel', 'Zoom to the pointer'], ['Two fingers', 'Pan and zoom'], ['Double-click', 'Centre on a point'],
     ['F', 'Fit the selection'], ['1 2 3 4 5 6', 'Front, back, left, right, top, bottom'], ['O', 'Perspective or orthographic'], ['Tab', 'Hide or show the panels'], ['F11', 'Full screen']]],
-  ['Tools', [['Q W E R', 'Select, move, rotate, scale'], ['S', 'Sculpt with the last brush'], ['M  B  X  K', 'Measure, boolean, slice, drawn cut'], ['T  G  C', 'Teeth, grill, surface curve'], ['J  V', 'Fit check, cross-section'], ['Enter', 'Finish a drawn polygon'], ['A', 'Add a shape'], ['Esc', 'Cancel or back to Select']]],
+  ['Tools', [['Q W E R', 'Select, move, rotate, scale'], ['S', 'Sculpt with the last brush'], ['M  B  X  K', 'Measure, boolean, slice, drawn cut'], ['T  G  C', 'Teeth, grill, surface curve'], ['J  V', 'Fit check, cross-section'], ['D  P  L', 'Stones, prongs, text and logos'], ['Enter', 'Finish a drawn polygon'], ['A', 'Add a shape'], ['Esc', 'Cancel or back to Select']]],
   ['Sculpting', [['[  ]', 'Smaller or larger brush'], ['Shift', 'Smooth while held'], ['Ctrl', 'Invert while held'], ['Second finger', 'Cancels the stroke and moves the view']]],
+  ['Stones', [['[  ]', 'Smaller or larger paint brush'], ['Shift+click', 'Select more'], ['Ctrl+A', 'Select all stones or prongs'], ['Ctrl while painting', 'Erase'], ['Del', 'Remove the selected stones, prongs or text']]],
   ['Editing', [['Ctrl+Z, Ctrl+Shift+Z', 'Undo, redo'], ['Ctrl+D, Del', 'Duplicate, delete'], ['Ctrl+G, Ctrl+Shift+G', 'Group, ungroup'], ['H  I', 'Hide, isolate'], ['Ctrl+S  O  I  E', 'Save, open, import, export']]],
 ]
 function Shortcuts() {

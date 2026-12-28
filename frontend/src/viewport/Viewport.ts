@@ -19,6 +19,9 @@ import { BRUSH_INFO, type BrushId, type BrushSettings } from '../sculpt/brushes'
 import { kernelFor } from '../sculpt/kernels'
 import type { SculptKernel, SymmetryAxes } from '../sculpt/kernel'
 import { CameraController } from './CameraController'
+import { axisOf, footing, gapTo, newStone, paintStones, type Setting, type Stone, type V3 } from '../core/gems'
+import { editSetting, keepBeads, metal, placeItem, setStoneTool, setTextTool, settingOf, fillStones } from '../core/jewelry'
+import { JewelLayer } from './jewels'
 import { BACK, BACK_NEUTRAL, createMaterial, setPalette } from './material'
 
 const ACCENT = 0xd9b36c
@@ -60,6 +63,9 @@ export class Viewport {
   private fitLines = new Group()
   private sectionLines = new Group()
   private sectionCaps = new Group()
+  private jewels = new JewelLayer()
+  /** stones, prongs or text being changed by the pointer */
+  private jewel: { o: MeshObject; setting: Setting; kind: 'drag' | 'paint' | 'erase'; what: 'stones' | 'prongs' | 'items'; ids: string[]; start: Vector3; changed: boolean; last: Vector3 | null } | null = null
   /** curve point being dragged */
   private curveDrag: { index: number; points: [number, number, number][] } | null = null
   /** outline or line being drawn, in canvas pixels */
@@ -67,7 +73,7 @@ export class Viewport {
   private pendingPoint: Vector3 | null = null
   private hoverPoint: Vector3 | null = null
   private pointers = new Map<number, { x: number; y: number }>()
-  private gesture: { kind: 'orbit' | 'pan' | 'pinch' | 'stroke' | 'sketch' | 'curve'; moved: number; startX: number; startY: number; click: boolean } | null = null
+  private gesture: { kind: 'orbit' | 'pan' | 'pinch' | 'stroke' | 'sketch' | 'curve' | 'jewel'; moved: number; startX: number; startY: number; click: boolean } | null = null
   private stroke: Stroke | null = null
   private hover: { x: number; y: number; type: string } | null = null
   private cursorStale = false
@@ -88,7 +94,7 @@ export class Viewport {
     const pmrem = new PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture
     pmrem.dispose()
-    this.scene.add(this.key, this.key.target, new AmbientLight(0xffffff, 0.15), this.grid, this.previewGroup, this.measureLines, this.sectionCaps)
+    this.scene.add(this.key, this.key.target, new AmbientLight(0xffffff, 0.15), this.grid, this.previewGroup, this.measureLines, this.sectionCaps, this.jewels.group)
 
     const fine = new GridHelper(100, 100, 0x3a3e44, 0x3a3e44), coarse = new GridHelper(100, 10, 0x6b7078, 0x4c5057)
     for (const g of [fine, coarse]) {
@@ -145,6 +151,8 @@ export class Viewport {
       (s: any) => s.fitResult, (s: any) => s.undercutResult, (s: any) => s.revision]) watch(pick, () => { this.syncRegions(); this.syncFit() })
     for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.section, (s: any) => s.revision]) watch(pick, () => this.syncSection())
     for (const pick of [(s: any) => s.curve, (s: any) => s.objects, (s: any) => s.mode]) watch(pick, () => this.syncCurve())
+    for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.selection, (s: any) => s.check, (s: any) => s.shaped, (s: any) => s.gem, (s: any) => s.seat,
+      (s: any) => s.beads, (s: any) => s.stoneTool, (s: any) => s.prongTool, (s: any) => s.textTool, (s: any) => s.preview, (s: any) => s.fit]) watch(pick, () => this.syncJewels())
     watch((s) => s.outline, () => { if (!get().outline && this.sketch?.done) this.sketch = null; this.invalidate() })
     watch((s) => s.cut.shape, () => { this.sketch = null; this.invalidate() })
 
@@ -173,6 +181,7 @@ export class Viewport {
     if (this.cursorStale) this.updateCursor()
     if (!this.needsRender) return
     this.needsRender = false
+    if (this.jewelsStale) { this.jewelsStale = false; this.jewels.sync((o) => this.matrixOf(o), this.jewel && { id: this.jewel.o.id, setting: this.jewel.setting }) }
     this.render()
   }
 
@@ -222,6 +231,9 @@ export class Viewport {
     this.invalidate()
     return p
   }
+
+  private jewelsStale = false
+  private syncJewels() { this.jewelsStale = true; this.invalidate() }
 
   // ---- scene sync ------------------------------------------------------------------
   private syncObjects() {
@@ -350,7 +362,7 @@ export class Viewport {
     } else if (!usable) this.gizmo.detach()
 
     // ---- selection box
-    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut', 'fit', 'section'].includes(s.mode) && !s.preview
+    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut', 'fit', 'section', 'stones', 'prongs', 'text'].includes(s.mode) && !s.preview
     if (this.box.visible) {
       const pts: number[] = []
       for (const o of sel) if (isVisible(s.objects, o)) corners(o.mesh.geometry.boundingBox!, new Matrix4().fromArray(o.matrix), pts)
@@ -520,6 +532,7 @@ export class Viewport {
       return void start('sketch')
     }
     if (mode === 'curve' && !get().job && this.grabCurve(e)) return void start('curve')
+    if (['stones', 'prongs', 'text'].includes(mode) && !get().job && this.grabJewel(e)) return void start('jewel')
     start('orbit', true)
   }
 
@@ -548,6 +561,7 @@ export class Viewport {
       if (!e.getCoalescedEvents?.().length) this.queueSample(e)
     } else if (g.kind === 'sketch') this.extendSketch(this.local(e))
     else if (g.kind === 'curve') this.dragCurve(e)
+    else if (g.kind === 'jewel') this.dragJewel(e, g.moved)
     else if (g.kind === 'pan') this.controls.pan(dx, dy)
     else if (!g.click || g.moved > CLICK_PX) this.controls.orbit(dx, dy)
   }
@@ -561,6 +575,7 @@ export class Viewport {
       else if (this.stroke) this.stroke.ended = true
     } else if (g.kind === 'sketch') this.finishSketch(cancelled)
     else if (g.kind === 'curve') this.dropCurve(cancelled || g.moved <= CLICK_PX, e)
+    else if (g.kind === 'jewel') this.dropJewel(cancelled || (g.moved <= CLICK_PX && this.jewel?.kind === 'drag'), e)
     else if (g.click && g.moved <= CLICK_PX && !cancelled) this.click(e)
     if (this.pointers.size === 0) this.gesture = null
     else if (g.kind === 'pinch') this.gesture = { kind: 'orbit', moved: 99, startX: 0, startY: 0, click: false }
@@ -585,6 +600,7 @@ export class Viewport {
     if (get().preview) return
     if (mode === 'curve' && h) return this.addCurvePoint(h)
     if (mode === 'teeth' && h && this.pickTooth(h)) return
+    if (mode === 'stones' || mode === 'prongs' || mode === 'text') return this.clickJewel(e, h)
     if (mode === 'section') { if (h) this.sectionAt(h); return }
     const many = e.shiftKey || e.ctrlKey || e.metaKey || mode === 'boolean'
     if (!h) { if (!many && ['select', 'translate', 'rotate', 'scale'].includes(mode)) set({ selection: [] }); return }
@@ -602,7 +618,9 @@ export class Viewport {
 
   /** Esc: drop what is being drawn. Returns true when there was something. */
   cancelPending() {
-    const had = !!this.pendingPoint || !!this.sketch
+    const s = get(), chosen = (s.mode === 'stones' && s.stoneTool.selected.length > 0) || (s.mode === 'prongs' && s.prongTool.selected.length > 0) || (s.mode === 'text' && !!s.textTool.selected)
+    if (chosen) set({ stoneTool: { ...s.stoneTool, selected: [] }, prongTool: { ...s.prongTool, selected: [] }, textTool: { ...s.textTool, selected: null, letter: null } })
+    const had = !!this.pendingPoint || !!this.sketch || chosen
     this.pendingPoint = null
     this.sketch = null
     if (get().outline) set({ outline: null })
@@ -708,6 +726,7 @@ export class Viewport {
   private cancelStroke() {
     this.sketch = null
     if (this.curveDrag) { this.curveDrag = null; this.syncCurve() }
+    if (this.jewel) { this.jewel = null; this.syncJewels() }
     const s = this.stroke
     if (!s) return
     this.stroke = null
@@ -735,12 +754,154 @@ export class Viewport {
         this.cursor.visible = true
       }
       this.canvas.style.cursor = this.cursor.visible ? 'none' : 'default'
+    } else if (this.hoverJewel(!!free && h!.type !== 'touch')) {
+      this.invalidate()
     } else if (free && s.mode === 'measure') {
       const hit = this.pick(h.x, h.y)
       this.hoverPoint = hit ? this.snapPoint(hit) : null
       this.syncMeasurements()
     }
     if (was || this.cursor.visible) this.invalidate()
+  }
+
+  // ---- stones, prongs and text -------------------------------------------------------------------
+  /** The metal under the pointer, and the ray and hit in its own coordinates. */
+  private onMetal(x: number, y: number, only?: string) {
+    const h = this.pick(x, y, only)
+    if (!h) return null
+    const m = this.matrixOf(h.object), inv = m.clone().invert(), ray = this.rayAt(x, y).clone().applyMatrix4(inv)
+    const p = h.point.clone().applyMatrix4(inv)
+    return { h, m, ray, p, n: h.normal.clone().transformDirection(inv), far: p.distanceTo(ray.origin), pad: this.controls.mmPerPixel(h.point) * 4 }
+  }
+  private pickStone(k: NonNullable<ReturnType<Viewport['onMetal']>>) {
+    return JewelLayer.pickDisc(settingOf(k.h.object).stones, axisOf, k.ray, k.far, 0)
+  }
+  private pickProng(k: NonNullable<ReturnType<Viewport['onMetal']>>) {
+    return JewelLayer.pickDisc(settingOf(k.h.object).prongs, (p) => new Vector3(...p.n), k.ray, k.far, k.pad)
+  }
+
+  /** Start moving what is under the pointer, or a stroke that adds or removes stones. */
+  private grabJewel(e: PointerEvent): boolean {
+    const s = get(), k = this.onMetal(e.clientX, e.clientY)
+    if (!k || k.h.object.id !== activeMesh(s)?.id || !metal(k.h.object, true)) return false
+    const o = k.h.object as MeshObject, setting = settingOf(o)
+    const begin = (kind: 'drag' | 'paint' | 'erase', what: 'stones' | 'prongs' | 'items', ids: string[]) => { this.jewel = { o, setting, kind, what, ids, start: k.p, changed: false, last: null }; return true }
+    if (s.mode === 'stones') {
+      const { tool, selected } = s.stoneTool
+      if (tool === 'paint' || tool === 'erase') { begin(tool === 'erase' || e.ctrlKey || e.metaKey ? 'erase' : 'paint', 'stones', []); this.brushStones(k); return true }
+      const hit = this.pickStone(k)
+      if (!hit) return false
+      return begin('drag', 'stones', selected.includes(hit.id) ? [hit.id, ...selected.filter((x) => x !== hit.id)] : [hit.id])
+    }
+    if (s.mode === 'prongs') { const hit = this.pickProng(k); return hit ? begin('drag', 'prongs', [hit.id]) : false }
+    const hit = JewelLayer.pickItem(o, k.ray, k.far)
+    return hit ? begin('drag', 'items', [hit.id]) : false
+  }
+  private brushStones(k: NonNullable<ReturnType<Viewport['onMetal']>>) {
+    const j = this.jewel!, { stoneTool: t, gem, seat } = get()
+    if (j.last && j.last.distanceTo(k.p) < Math.min(0.25, t.radius / 4)) return
+    j.last = k.p.clone()
+    let stones = j.setting.stones
+    if (j.kind === 'erase') stones = stones.filter((x) => new Vector3(...x.p).distanceTo(k.p) > Math.max(t.radius, x.d / 2))
+    else {
+      const more = paintStones(j.o.mesh, stones, footing(j.o.mesh, k.p, t.diameter / 2, k.n).p, k.n, t.radius, t.diameter, gem, seat, newId)
+      if (more.length) stones = [...stones, ...more]
+    }
+    if (stones === j.setting.stones || stones.length === j.setting.stones.length) return
+    j.setting = { ...j.setting, stones }
+    j.changed = true
+    this.syncJewels()
+  }
+  private dragJewel(e: PointerEvent, moved: number) {
+    const j = this.jewel, k = j && this.onMetal(e.clientX, e.clientY, j.o.id)
+    if (!j || !k) return
+    if (j.kind !== 'drag') return this.brushStones(k)
+    if (moved <= CLICK_PX) return
+    j.changed = true
+    const base = settingOf(j.o), mesh = j.o.mesh
+    const land = <T extends { p: V3; n: V3 }>(x: T, r: number): T => { // the first one follows the pointer, the others keep their distance to it
+      const f = footing(mesh, new Vector3(...x.p).add(k.p).sub(j.start), r, k.n)
+      return { ...x, p: f.p.toArray(), n: f.n.toArray() }
+    }
+    if (j.what === 'stones') j.setting = { ...base, stones: base.stones.map((x) => (j.ids.includes(x.id) ? land(x, x.d / 2) : x)) }
+    else if (j.what === 'prongs') j.setting = { ...base, prongs: base.prongs.map((x) => (j.ids.includes(x.id) ? { ...land(x, x.d / 2), auto: false } : x)) }
+    else j.setting = { ...base, items: base.items.map((x) => (j.ids.includes(x.id) ? land(x, 0.8) : x)) }
+    this.syncJewels()
+  }
+  private dropJewel(still: boolean, e: PointerEvent) {
+    const j = this.jewel
+    this.jewel = null
+    this.syncJewels()
+    if (!j) return
+    if (still) { if (!j.changed) this.click(e); return }
+    if (!j.changed) return
+    const n = j.setting.stones.length - settingOf(j.o).stones.length
+    if (j.what === 'stones') {
+      editSetting(j.o, j.kind === 'drag' ? 'Move stones' : j.kind === 'paint' ? `Paint ${n} stones` : `Erase ${-n} stones`, { stones: j.setting.stones })
+      if (j.kind === 'drag') setStoneTool({ selected: j.ids })
+    } else if (j.what === 'prongs') { keepBeads(); editSetting(j.o, 'Move prong', { prongs: j.setting.prongs }); set((s) => ({ prongTool: { ...s.prongTool, selected: j.ids } })) }
+    else { editSetting(j.o, 'Move text', { items: j.setting.items }); setTextTool({ selected: j.ids[0] }) }
+  }
+
+  private clickJewel(e: PointerEvent, h: Hit | null) {
+    const s = get(), many = e.shiftKey || e.ctrlKey || e.metaKey
+    const clear = () => set({ stoneTool: { ...s.stoneTool, selected: [] }, prongTool: { ...s.prongTool, selected: [] }, textTool: { ...s.textTool, selected: null, letter: null } })
+    if (!h) return clear()
+    if (activeMesh(s)?.id !== h.object.id) { set({ selection: [h.object.id] }); clear(); if (h.object.setting?.done || h.object.regions?.kind === 'teeth') return }
+    const o = metal(h.object), k = o && this.onMetal(e.clientX, e.clientY)
+    if (!o || !k) return
+    const toggle = (list: string[], id: string) => (many ? (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]) : [id])
+    if (s.mode === 'stones') {
+      const t = s.stoneTool
+      if (this.filling) { this.filling = false; this.canvas.style.cursor = 'default'; return void fillStones(k.p.toArray()) }
+      const hit = this.pickStone(k)
+      if (hit) return setStoneTool({ selected: toggle(t.selected, hit.id) })
+      if (t.tool !== 'place') return clear()
+      const f = footing(o.mesh, k.p, t.diameter / 2, k.n)
+      if (f.inner) return toast('info', 'That is the fitting surface. Stones go on the outside.')
+      const x = newStone(newId(), f, t.diameter), gap = gapTo(x, settingOf(o).stones, s.gem, s.seat)
+      if (gap < s.seat.metal - 0.004) return toast('info', gap < 0 ? 'A stone here would overlap another one.' : `Only ${gap.toFixed(2)} mm of metal would be left between the stones; the setting asks for ${s.seat.metal.toFixed(2)} mm.`)
+      editSetting(o, 'Place stone', { stones: [...settingOf(o).stones, x] })
+      return setStoneTool({ selected: [x.id] })
+    }
+    if (s.mode === 'prongs') {
+      const t = s.prongTool, hit = this.pickProng(k)
+      if (hit && (many || t.tool === 'select' || t.selected.includes(hit.id))) return set({ prongTool: { ...t, selected: toggle(t.selected, hit.id) } })
+      if (t.tool !== 'place') return clear()
+      const f = footing(o.mesh, k.p, t.d / 2, k.n), id = newId()
+      editSetting(o, 'Place prong', { prongs: [...settingOf(o).prongs, { id, p: f.p.toArray(), n: f.n.toArray(), d: t.d, h: t.h, auto: false }] })
+      return set({ prongTool: { ...t, selected: [id] } })
+    }
+    const hit = JewelLayer.pickItem(o, k.ray, k.far)
+    if (hit) return setTextTool({ selected: hit.id, letter: s.textTool.selected === hit.id ? hit.letter : null })
+    if (s.textTool.selected) return clear()
+    placeItem(o, k.p, k.n)
+  }
+  private filling = false
+  /** The next click on the metal chooses the area to fill. */
+  fillNext() { this.filling = true; this.canvas.style.cursor = 'crosshair' }
+
+  /** What a click would place. Returns true when it shows something or hides it. */
+  private hoverJewel(free: boolean): boolean {
+    const s = get(), h = this.hover, off = () => this.jewels.showGhost(null)
+    const stone = s.mode === 'stones' && s.stoneTool.tool === 'place', brush = s.mode === 'stones' && (s.stoneTool.tool === 'paint' || s.stoneTool.tool === 'erase')
+    const prong = s.mode === 'prongs' && s.prongTool.tool === 'place'
+    if (!h || !free || this.filling || !(stone || brush || prong)) { if (this.jewel?.kind !== 'paint' && this.jewel?.kind !== 'erase') return off(); if (!h) return off() }
+    const k = this.onMetal(h!.x, h!.y)
+    if (!k || !metal(k.h.object, true)) return off()
+    if (brush || this.jewel) {
+      this.cursor.position.copy(k.h.point).addScaledVector(k.h.normal, 0.02)
+      this.cursor.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), k.h.normal)
+      this.cursor.scale.setScalar(s.stoneTool.radius)
+      ;(this.cursor.material as LineBasicMaterial).color.set(s.stoneTool.tool === 'erase' ? 0xe5705f : 0xffffff)
+      this.cursor.visible = true
+      off()
+      return true
+    }
+    if ((stone ? this.pickStone(k) : this.pickProng(k))) return off()
+    const f = footing(k.h.object.mesh, k.p, (stone ? s.stoneTool.diameter : s.prongTool.d) / 2, k.n)
+    const x: Stone | null = stone ? newStone('ghost', f, s.stoneTool.diameter) : null
+    return this.jewels.showGhost(stone ? 'stone' : 'prong', k.h.object, k.m, f.p, f.n, !f.inner && (!x || gapTo(x, settingOf(k.h.object).stones, s.gem, s.seat) >= s.seat.metal - 0.004))
   }
 
   // ---- teeth ------------------------------------------------------------------------------------

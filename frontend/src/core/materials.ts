@@ -5,6 +5,7 @@ export const MATERIALS = {
   silver: { label: 'Silver', color: '#e4e4e6', roughness: 0.24, metalness: 1 },
   yellow: { label: 'Yellow gold', color: '#e8b75c', roughness: 0.24, metalness: 1 },
   white: { label: 'White gold', color: '#d8d3c9', roughness: 0.26, metalness: 1 },
+  gem: { label: 'Stones', color: '#eef3ff', roughness: 0.06, metalness: 1 },
   rose: { label: 'Rose gold', color: '#dc9a80', roughness: 0.24, metalness: 1 },
 } as const
 export type MaterialId = keyof typeof MATERIALS

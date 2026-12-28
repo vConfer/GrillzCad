@@ -1,6 +1,6 @@
 import {
   Axis3d, Eraser, FoldVertical, Hand, Maximize2, MousePointer2, Move, Paintbrush, Plus, RotateCw, Ruler,
-  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask, ScanSearch, PanelLeftDashed,
+  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask, ScanSearch, PanelLeftDashed, Diamond, Grip, Type,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { set, useStore, type Mode } from '../core/store'
@@ -24,6 +24,11 @@ const DENTAL: typeof TOOLS = [
   { mode: 'fit', label: 'Fit', key: 'J', icon: ScanSearch },
   { mode: 'section', label: 'Section', key: 'V', icon: PanelLeftDashed },
 ]
+const JEWELRY: typeof TOOLS = [
+  { mode: 'stones', label: 'Stones', key: 'D', icon: Diamond },
+  { mode: 'prongs', label: 'Prongs', key: 'P', icon: Grip },
+  { mode: 'text', label: 'Text', key: 'L', icon: Type },
+]
 const BRUSH_ICONS: Record<BrushId, Icon> = {
   clay: Layers2, draw: Paintbrush, smooth: Waves, flatten: FoldVertical, inflate: Expand, deflate: Shrink, move: Axis3d,
   grab: Hand, crease: UnfoldHorizontal, pinch: Minimize2, trim: Scissors, scrape: Eraser, polish: Sparkles, mask: VenetianMask, stamp: Stamp,
@@ -44,6 +49,9 @@ export function LeftBar() {
       <hr />
       <div className="tool-heading">Dental</div>
       {DENTAL.map(button)}
+      <hr />
+      <div className="tool-heading">Jewelry</div>
+      {JEWELRY.map(button)}
       <hr />
       <div className="tool-heading">Sculpt</div>
       {BRUSHES.map((b) => {

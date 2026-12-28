@@ -1,6 +1,7 @@
 /** Everything the user can do to the design. UI components and shortcuts call these. */
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { Cancelled, OpError, runOp, type ExportReport, type MeshReport } from './api'
+import { mapSetting } from './gems'
 import type { MaterialId } from './materials'
 import { applyMatrix, type MeshData } from './meshData'
 import { createMesh } from './meshFactory'
@@ -25,7 +26,7 @@ export function uniqueName(base: string, objects = get().objects) {
 
 export const make = (o: Partial<SceneObject> & { name: string }): SceneObject => ({
   id: newId(), type: 'mesh', parent: null, visible: true, locked: false, matrix: IDENTITY, material: 'clay', flat: false,
-  mesh: null, regions: null, ...o,
+  mesh: null, regions: null, setting: null, ...o,
 })
 
 /** The arrays are referenced, not copied: runOp packs them before it first waits. */
@@ -193,7 +194,7 @@ export async function addSample() {
 // ---- object management ----------------------------------------------------------
 export const patch = (ids: string[], p: Partial<SceneObject>) => (all: SceneObject[]) =>
   all.map((o) => (ids.includes(o.id) ? { ...o, ...p } : o))
-export const update = (label: string, ids: string[], p: Partial<SceneObject>) => commit(label, patch(ids, p))
+export const update = (label: string, ids: string[], p: Partial<SceneObject>, merge = false) => commit(label, patch(ids, p), undefined, merge)
 
 function withChildren(ids: string[]) {
   const all = get().objects, out = new Set(ids)
@@ -292,7 +293,7 @@ export function transformObjects(label: string, ids: string[], delta: Matrix4) {
     const old = new Matrix4().fromArray(o.matrix), full = delta.clone().multiply(old)
     if (isRigid(delta)) return [o.id, { ...o, matrix: cleaned(full).toArray() }]
     const { rigid, local } = bake(full, old)
-    return [o.id, { ...o, matrix: rigid.toArray(), mesh: o.mesh.transformed(local) }]
+    return [o.id, { ...o, matrix: rigid.toArray(), mesh: o.mesh.transformed(local), setting: mapSetting(o.setting, local) }]
   }))
   commit(label, (all) => all.map((o) => next.get(o.id) ?? o))
 }
@@ -372,7 +373,7 @@ export async function mirrorSelected(axis: 0 | 1 | 2, plane: 'object' | 'world',
       const index = o.mesh.index.slice()
       for (let i = 0; i < index.length; i += 3) { const t = index[i]; index[i] = index[i + 1]; index[i + 1] = t }
       const mesh = await createMesh(applyMatrix(local, o.mesh.positions), index, o.mesh.mask.slice(), o.mesh.labels.slice())
-      out.push({ ...o, mesh, matrix: rigid.toArray(), regions: mirroredRegions(o.regions, axis), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
+      out.push({ ...o, mesh, matrix: rigid.toArray(), regions: mirroredRegions(o.regions, axis), setting: mapSetting(o.setting, local), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
     }
     return out
   })
@@ -395,7 +396,7 @@ export async function centreOrigin(id: string) {
   const made = await job('Centring the origin', async () => {
     const [v, c] = centred(o.mesh.positions)
     const matrix = new Matrix4().fromArray(o.matrix).multiply(new Matrix4().makeTranslation(c.x, c.y, c.z)).toArray()
-    return { matrix, mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) }
+    return { matrix, setting: mapSetting(o.setting, new Matrix4().makeTranslation(-c.x, -c.y, -c.z)), mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) }
   })
   if (made) update('Centre origin', [id], made)
 }
@@ -408,8 +409,9 @@ export async function autoOrient(id: string) {
   // write the rotation into the vertices, so that symmetry and size follow the new axes
   const full = new Matrix4().fromArray(r.meta.matrix).multiply(new Matrix4().fromArray(o.matrix))
   const centre = new Vector3().setFromMatrixPosition(full)
+  full.setPosition(0, 0, 0)
   update('Auto orient', [id], {
-    matrix: new Matrix4().makeTranslation(centre.x, centre.y, centre.z).toArray(), mesh: o.mesh.transformed(full.setPosition(0, 0, 0)),
+    matrix: new Matrix4().makeTranslation(centre.x, centre.y, centre.z).toArray(), mesh: o.mesh.transformed(full), setting: mapSetting(o.setting, full),
   })
 }
 
@@ -505,7 +507,7 @@ export async function replaceWith(op: string, label: string, objs: MeshObject[],
     const r = await runOp<BoolResult>(op, { ...e.meta, params }, e.arrays, c)
     const out: SceneObject[] = []
     for (let i = 0; i < r.meta.reports.length; i++) {
-      out.push({ ...objs[0], id: newId(), locked: false, name: uniqueName(names(i), [...get().objects, ...out]), mesh: await meshAt(r.arrays, i) })
+      out.push({ ...objs[0], id: newId(), locked: false, setting: null, name: uniqueName(names(i), [...get().objects, ...out]), mesh: await meshAt(r.arrays, i) })
     }
     return out
   }, objs)
@@ -551,6 +553,8 @@ export async function exportObjects(o: { scope: 'selected' | 'visible'; format: 
   const { objects, placement } = get()
   let objs = o.scope === 'selected' ? selectedMeshes() : objects.filter((x): x is MeshObject => !!x.mesh && isVisible(objects, x))
   if (!objs.length) return toast('info', 'There is nothing to export.')
+  const open = objs.find((x) => x.setting && !x.setting.done && x.setting.stones.length + x.setting.prongs.length + x.setting.items.length > 0)
+  if (open) toast('info', `The stones, prongs and text of '${open.name}' are only a layout. Use Build into the metal first if the file should contain them.`)
   if (o.original && placement) {
     const back = new Matrix4().fromArray(placement).invert()
     objs = objs.map((x) => ({ ...x, matrix: back.clone().multiply(new Matrix4().fromArray(x.matrix)).toArray() }))

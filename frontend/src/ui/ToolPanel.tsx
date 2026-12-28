@@ -6,6 +6,7 @@ import { BRUSH_INFO, stampHeight, type BrushSettings } from '../sculpt/brushes'
 import type { FalloffCurve } from '../sculpt/falloff'
 import { sampleStamp, type StampAlpha, type StampKind } from '../sculpt/stamps'
 import { FitPanel, SectionPanel } from './FitPanels'
+import { ProngsPanel, StonesPanel, TextPanel } from './JewelryPanels'
 import { CurvePanel, CutPanel, GrillPanel, TeethPanel } from './DentalPanels'
 import { mm, Row, Section, Segmented, Slider, Toggle } from './controls'
 
@@ -21,6 +22,9 @@ export function ToolPanel() {
   if (mode === 'cut') return <CutPanel />
   if (mode === 'fit') return <FitPanel />
   if (mode === 'section') return <SectionPanel />
+  if (mode === 'stones') return <StonesPanel />
+  if (mode === 'prongs') return <ProngsPanel />
+  if (mode === 'text') return <TextPanel />
   if (mode === 'select') return null
   return <GizmoPanel />
 }

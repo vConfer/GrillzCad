@@ -4,6 +4,8 @@ import { BRUSHES, brushDefaults, type BrushId, type BrushSettings } from '../scu
 import type { StrokeRecord, SymmetryAxes } from '../sculpt/kernel'
 import type { ExportReport, MeshReport } from './api'
 import type { FitResult, UndercutResult } from './fit'
+import type { CheckResult, FontInfo, Shaped } from './jewelry'
+import { DEFAULT_BEADS, DEFAULT_SEAT, GEMS, type Beads, type Gem, type Seat, type Setting } from './gems'
 import type { MaterialId } from './materials'
 import type { MeshData } from './meshData'
 import { DEFAULT_SHELL, type Arch, type Numbering, type Regions, type ShellSettings } from './regions'
@@ -22,9 +24,11 @@ export interface SceneObject {
   mesh: MeshData | null
   /** what the labels of the mesh stand for */
   regions: Regions | null
+  /** stones, prongs and text on this object */
+  setting: Setting | null
 }
 
-export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section'
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section' | 'stones' | 'prongs' | 'text'
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
 
 export interface TeethTool {
@@ -64,6 +68,19 @@ export interface SectionTool {
   clip: boolean; flip: boolean
 }
 
+export interface StoneTool {
+  tool: 'select' | 'place' | 'paint' | 'erase'; diameter: number; area: 'teeth' | 'mask' | 'curve'; pattern: 'pave' | 'rows' | 'outline'
+  /** metal between the stones and the edge of the area */ margin: number
+  angle: number; /** brush */ radius: number; selected: string[]
+  /** show the stones standing on the metal instead of at their real depth, where the metal hides most of them */ raised: boolean
+}
+export interface ProngTool { tool: 'select' | 'place'; d: number; h: number; selected: string[] }
+export interface TextTool {
+  kind: 'text' | 'logo'; text: string; font: string; contours: number[][] | null; logoName: string; picture: File | null
+  size: number; spacing: number; height: number; raised: boolean; even: number; invert: boolean; threshold: number
+  selected: string | null; /** letter being adjusted */ letter: number | null
+}
+
 export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number] }
 export interface Preview { meshes: MeshData[]; matrix: number[]; hidden: string[]; key: string; volumeBefore: number | null }
 export interface Toast { id: number; kind: 'info' | 'error' | 'ok'; text: string; actions?: { label: string; run: () => void }[] }
@@ -100,7 +117,7 @@ export const DEFAULT_VIEW: ViewSettings = {
   lightYaw: -50, lightPitch: 42, background: '#2a2d32',
 }
 
-interface HistoryEntry { label: string; bytes: number; undo: () => void; redo: () => void }
+interface HistoryEntry { label: string; bytes: number; undo: () => void; redo: () => void; before?: { objects: SceneObject[]; selection: string[] }; time?: number }
 
 interface State {
   objects: SceneObject[]
@@ -124,6 +141,16 @@ interface State {
   fitResult: FitResult | null
   undercutResult: UndercutResult | null
   section: SectionTool
+  gem: Gem
+  seat: Seat
+  beads: Beads
+  stoneTool: StoneTool
+  prongTool: ProngTool
+  textTool: TextTool
+  fonts: FontInfo[]
+  check: CheckResult | null
+  /** solids of texts and logos, by item id */
+  shaped: Record<string, Shaped>
   measurements: Measurement[]
   measureSnap: boolean
   preview: Preview | null
@@ -156,7 +183,12 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
   fit: { grill: null, scan: null, tilt_front: 0, tilt_side: 0, of: null, show: 'clearance', low: 0.03, high: 0.15, wall: 0.5, grip: 0.12, lift: 0,
     hideScan: false, paint: false, radius: 1.2, relief: 0.05 },
   fitResult: null, undercutResult: null, section: { kind: 'upright', angle: 0, at: [0, 0, 0], clip: true, flip: false },
-  measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
+  gem: GEMS.ideal.gem, seat: DEFAULT_SEAT, beads: DEFAULT_BEADS,
+  stoneTool: { tool: 'select', diameter: 1.3, area: 'teeth', pattern: 'pave', margin: 0.2, angle: 0, radius: 2, selected: [], raised: true },
+  prongTool: { tool: 'place', d: 0.4, h: 0.2, selected: [] },
+  textTool: { kind: 'text', text: 'GRAND', font: 'bundled:Anton.ttf', contours: null, logoName: '', picture: null, size: 2, spacing: 0, height: 0.3, raised: true,
+    even: 0.4, invert: false, threshold: 0.5, selected: null, letter: null },
+  fonts: [], check: null, shaped: {}, measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
   job: null, toasts: [], dialog: null, panels: { right: true, left: true }, history: { past: [], future: [] },
 })))
 
@@ -207,15 +239,20 @@ export function push(e: HistoryEntry) {
   })
 }
 
-/** Change the object list as one undoable step. Meshes are shared between the two versions. */
-export function commit(label: string, change: (o: SceneObject[]) => SceneObject[], selection?: string[]) {
-  const before = { objects: get().objects, selection: get().selection }
-  const objects = change(before.objects)
+/**
+ * Change the object list as one undoable step. Meshes are shared between the two versions.
+ * merge: a change with the same name just before, such as while dragging a slider, becomes part of this step.
+ */
+export function commit(label: string, change: (o: SceneObject[]) => SceneObject[], selection?: string[], merge = false) {
+  const last = get().history.past.at(-1), join = merge && last?.before && last.label === label && Date.now() - last.time! < 1500 ? last : null
+  const objects = change(get().objects)
+  const before = join?.before ?? { objects: get().objects, selection: get().selection }
+  if (join) set((s) => ({ history: { ...s.history, past: s.history.past.slice(0, -1) } }))
   const after = { objects, selection: (selection ?? before.selection).filter((id) => objects.some((o) => o.id === id)) }
   const kept = new Set(after.objects.map((o) => o.mesh))
   const bytes = before.objects.reduce((a, o) => a + (o.mesh && !kept.has(o.mesh) ? o.mesh.bytes : 0), 0)
   set({ ...after, preview: null, outline: null })
-  push({ label, bytes, undo: () => set({ ...before, preview: null }), redo: () => set({ ...after, preview: null }) })
+  push({ label, bytes, before, time: Date.now(), undo: () => set({ ...before, preview: null }), redo: () => set({ ...after, preview: null }) })
 }
 
 export function commitStroke(label: string, record: StrokeRecord, restore: (r: StrokeRecord, to: 'before' | 'after') => void) {
