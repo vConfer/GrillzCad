@@ -1,0 +1,298 @@
+"""
+Automatic tooth segmentation of an upright arch (+Y = biting edge, +Z = front teeth).
+
+1. A curve is fitted along the tooth crowns.
+2. Between neighbouring teeth the surface folds inwards on the cheek side, the
+   tongue side or the biting edge. The strength of that fold along the curve,
+   together with plausible tooth widths, decides where one tooth ends.
+3. Every tooth and the gum grow from certain areas over the surface. Folds are
+   expensive to cross, so the borders settle in the creases.
+
+The result is a starting point: scans vary and every label stays editable.
+"""
+import heapq
+from dataclasses import dataclass
+
+import numpy as np
+import scipy.sparse as sp
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from backend.geometry import refine, repair, topology
+
+STEP = 0.25                     # mm between samples along the arch
+WORK_FACES = 120_000
+MIN_WIDTH, MAX_WIDTH = 4.0, 14.0
+
+
+class SegmentationError(ValueError):
+    pass
+
+
+@dataclass
+class Tooth:
+    label: int
+    center: np.ndarray           # middle of the crown
+    width: float                 # mm along the arch
+    side: int                    # -1 for negative X, +1 for positive X
+    position: int                # 1 = next to the midline
+    confidence: float            # 0..1, strength of the weaker of its two borders
+
+
+class Surface:
+    """Vertex normals, edges and smoothing for a triangle mesh."""
+
+    def __init__(self, v, f):
+        self.v, self.f = np.asarray(v, np.float64), f
+        fn = topology.face_normals(self.v, f)
+        n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(v)) for k in range(3)], 1)
+        self.n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+        e = np.unique(np.sort(e, axis=1), axis=0)
+        self.i, self.j = e.T
+        self.d = self.v[self.j] - self.v[self.i]
+        self.length = np.maximum(np.linalg.norm(self.d, axis=1), 1e-9)
+        self.bend = np.einsum("ij,ij->i", self.n[self.j] - self.n[self.i], self.d) / self.length ** 2
+        a = sp.coo_matrix((np.ones(2 * len(e)), (np.r_[self.i, self.j], np.r_[self.j, self.i])),
+                          shape=(len(v),) * 2).tocsr() + sp.eye(len(v))
+        self.average = sp.diags(1 / np.asarray(a.sum(axis=1)).ravel()) @ a
+
+    def per_vertex(self, values, weights=None):
+        w = np.ones(len(self.i)) if weights is None else weights
+        total = np.bincount(self.i, w, len(self.v)) + np.bincount(self.j, w, len(self.v))
+        value = np.bincount(self.i, values * w, len(self.v)) + np.bincount(self.j, values * w, len(self.v))
+        return value / np.maximum(total, 1e-9)
+
+    def smooth(self, x, rounds):
+        for _ in range(rounds):
+            x = self.average @ x
+        return x
+
+
+def work_mesh(v, f, target=WORK_FACES):
+    """Largest part of the mesh at a size that is quick to analyse."""
+    if len(f) > target:
+        part = topology.face_components(f)
+        f = f[part == np.bincount(part).argmax()]
+        v, f = repair.compact(v, f)
+        v, f = refine.decimate(v, f, target)
+    return repair.compact(v, f)
+
+
+def arch_curve(v):
+    """Points along the crowns in the XZ plane (every STEP/10 mm or so) with arc length, 0 at the front middle."""
+    x, y, z = v.T
+    c = np.array([(x.max() + x.min()) / 2, z.min() + 0.45 * np.ptp(z)])
+    a, r = np.arctan2(x - c[0], z - c[1]), np.hypot(x - c[0], z - c[1])
+    b = np.linspace(-2.45, 2.45, 197)
+    q = np.round((a - b[0]) / (b[1] - b[0])).astype(int)
+    order = np.argsort(q)
+    lo, hi = np.searchsorted(q[order], np.arange(len(b)) - 1), np.searchsorted(q[order], np.arange(len(b)) + 2)
+    top, radius = np.full(len(b), -np.inf), np.zeros(len(b))
+    for k in range(len(b)):
+        m = order[lo[k]:hi[k]]
+        if len(m) < 5:
+            continue
+        top[k] = np.percentile(y[m], 99.5)
+        w = np.clip(y[m] - top[k] + 2.5, 0, None)
+        radius[k] = (w * r[m]).sum() / max(w.sum(), 1e-9)
+    if np.isfinite(top).sum() < 40:
+        raise SegmentationError("No dental arch was found in this object.")
+    ok = top > np.median(top[np.isfinite(top)]) - 3.5
+    run, _ = ndimage.label(ndimage.binary_closing(ok, iterations=3))
+    main = np.bincount(run)[1:].argmax() + 1
+    w = (ok & (run == main)).astype(float)
+    use = w > 0
+    if use.sum() < 30:
+        raise SegmentationError("No dental arch was found in this object.")
+    if np.median(radius[use]) < 12:
+        raise SegmentationError("This object is too small for a dental arch. Mark the teeth by hand instead.")
+    for _ in range(6):                                       # robust polynomial fit
+        p = np.polynomial.Polynomial.fit(b[use], radius[use], 8, w=np.sqrt(w[use]))
+        w = np.where(use, 1 / (1 + (p(b) - radius) ** 2), 0)
+    t = np.linspace(b[run == main][0], b[run == main][-1], 3000)
+    pts = np.stack([c[0] + p(t) * np.sin(t), c[1] + p(t) * np.cos(t)], 1)
+    ext = np.linspace(0.02, 6, 300)[:, None]                 # straight extension over the last teeth
+    unit = lambda d: d / np.linalg.norm(d)
+    pts = np.vstack([pts[0] + ext[::-1] * unit(pts[0] - pts[40]), pts, pts[-1] + ext * unit(pts[-1] - pts[-41])])
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    middle = np.where(np.abs(pts[:, 0] - c[0]) < 8, pts[:, 1], -np.inf).argmax()
+    return pts, s - s[middle]
+
+
+def _profiles(surf, pts, s):
+    """Fold strength along the arch, crown height, and the arch coordinates of every vertex."""
+    v = surf.v
+    tangent = np.gradient(pts, axis=0)
+    tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+    outward = np.stack([-tangent[:, 1], tangent[:, 0]], 1)
+    front = np.abs(s).argmin()
+    if outward[front, 1] < 0:
+        outward = -outward
+    dist, q = cKDTree(pts).query(v[:, [0, 2]])
+    off = ((v[:, [0, 2]] - pts[q]) * outward[q]).sum(axis=1)
+    bins = np.round((s[q] - s[0]) / STEP).astype(int)
+    count = int(round((s[-1] - s[0]) / STEP)) + 1
+    near = dist < 4
+    floor = v[:, 1].min()
+    peak = np.full(count, floor)
+    np.maximum.at(peak, bins[near], v[near, 1])
+    top = ndimage.gaussian_filter1d(ndimage.percentile_filter(peak, 60, 9), 4)
+    depth = top[bins] - v[:, 1]
+    # bending along the arch only: a fold between teeth, not the gum line
+    along = ((surf.d[:, [0, 2]] * tangent[q][surf.i]).sum(axis=1) / surf.length) ** 2
+    fold = np.clip(surf.smooth(surf.per_vertex(-surf.bend, along * surf.length), 2), -0.5, 1.5)
+
+    def profile(m):
+        total = np.bincount(bins[m], fold[m], count)
+        return ndimage.gaussian_filter1d(total / np.maximum(np.bincount(bins[m], minlength=count), 1), 1.2)
+
+    band = (depth > -1.5) & (depth < 5.5) & (dist < 8)
+    cheek, tongue = profile(band & (off > 1)), profile(band & (off < -1))
+    edge = profile(band & (np.abs(off) <= 1) & (depth < 3))
+    dip = ndimage.gaussian_filter1d(ndimage.maximum_filter1d(peak, 20), 3) - peak
+    # A real gap shows on both sides at once; a groove on one molar side does not.
+    near_max = lambda x: ndimage.gaussian_filter1d(ndimage.maximum_filter1d(np.maximum(x, 0), 5), 1)
+    score = np.maximum(cheek, 0) + np.maximum(tongue, 0) + 0.5 * np.maximum(edge, 0) + 0.15 * np.clip(dip, 0, 3) \
+        + 1.5 * np.sqrt(near_max(cheek) * near_max(tongue))
+    return dict(score=score, top=top, bins=bins, off=off, depth=depth, dist=dist, s=s[q],
+                cheek=cheek, tongue=tongue, dip=dip)
+
+
+def _tooth_range(top, floor):
+    """Longest stretch of the arch where something as tall as a tooth stands."""
+    height = top - floor
+    ok = height > 0.6 * np.percentile(height, 80)
+    run, count = ndimage.label(ndimage.binary_closing(ok, iterations=2))
+    if not count:
+        raise SegmentationError("No teeth were found in this object.")
+    k = np.bincount(run)[1:].argmax() + 1
+    where = np.flatnonzero(run == k)
+    return where[0], where[-1]
+
+
+def _boundaries(score, first, last, sensitivity):
+    """Dynamic programming: the set of tooth borders with the best total fold strength."""
+    need = 0.95 - 0.8 * sensitivity                   # fold strength that justifies a border
+    n = last - first + 1
+    sc = score[first:last + 1]
+    lo, hi = int(MIN_WIDTH / STEP), int(MAX_WIDTH / STEP)
+    w = np.arange(hi + 1) * STEP
+    cost = 0.10 * np.clip(6.5 - w, 0, None) ** 2 + 0.10 * np.clip(w - 11.5, 0, None) ** 2
+    best, prev = np.full(n, -np.inf), np.full(n, -1)
+    start_zone = int(6 / STEP)                       # the last tooth may end a little before the range does
+    best[:start_zone] = 0.3 * np.minimum(sc[:start_zone], 1) - 0.02 * np.arange(start_zone)
+    for k in range(lo, n):
+        j = np.arange(max(0, k - hi), k - lo + 1)
+        gain = best[j] - cost[k - j]
+        m = gain.argmax()
+        value = gain[m] + sc[k] - need
+        if value > best[k]:
+            best[k], prev[k] = value, j[m]
+    tail = np.arange(max(0, n - start_zone), n)
+    # the closing border needs no fold: undo its price
+    final = best[tail] - np.maximum(sc[tail] - need, 0) - np.minimum(sc[tail] - need, 0) \
+        + 0.3 * np.minimum(sc[tail], 1) - 0.02 * (n - 1 - tail)
+    k = int(tail[final.argmax()])
+    cuts = [k]
+    while prev[k] >= 0:
+        k = int(prev[k])
+        cuts.append(k)
+    return np.array(cuts[::-1]) + first
+
+
+def _trim_ends(cuts, p, floor):
+    """Scans go on behind the last tooth. That ridge is lower than the teeth and has no bulging cheek side."""
+    height = p["top"] - floor
+    usual = np.median(height[cuts[0]:cuts[-1]])
+
+    def ridge(a, b):
+        return height[a:b].mean() < 0.85 * usual and np.percentile(p["cheek"][a:b], 10) > -0.1
+
+    while len(cuts) > 2 and ridge(cuts[0], cuts[1]):
+        cuts = cuts[1:]
+    while len(cuts) > 2 and ridge(cuts[-2], cuts[-1]):
+        cuts = cuts[:-1]
+    return cuts
+
+
+def grow(surf, seeds, cost):
+    """Every vertex joins the seed (label > 0) that reaches it over the cheapest path."""
+    n = len(surf.v)
+    w = surf.length * (cost[surf.i] + cost[surf.j]) / 2
+    g = sp.coo_matrix((np.r_[w, w], (np.r_[surf.i, surf.j], np.r_[surf.j, surf.i])), shape=(n, n)).tocsr()
+    from scipy.sparse.csgraph import dijkstra
+    start = np.flatnonzero(seeds)
+    _, _, source = dijkstra(g, indices=start, min_only=True, return_predecessors=True)
+    return np.where(source >= 0, seeds[np.maximum(source, 0)], 0)
+
+
+def clean_labels(surf, labels, rounds=6):
+    """Shorten jagged borders and give loose islands to their surroundings."""
+    count = int(labels.max()) + 1
+    one = sp.csr_matrix((np.ones(len(labels)), (np.arange(len(labels)), labels)), shape=(len(labels), count))
+    for _ in range(rounds):
+        one = surf.average @ one
+    labels = np.asarray(one.argmax(axis=1)).ravel()
+    for _ in range(3):
+        same = labels[surf.i] == labels[surf.j]
+        g = sp.coo_matrix((np.ones(same.sum()), (surf.i[same], surf.j[same])), shape=(len(labels),) * 2)
+        _, part = sp.csgraph.connected_components(g, directed=False)
+        size = np.bincount(part)
+        largest = np.zeros(count, int)
+        np.maximum.at(largest, labels, size[part])
+        loose = (size[part] < largest[labels]) & (size[part] < 0.3 * len(labels))
+        if not loose.any():
+            break
+        seeds = np.where(loose, 0, labels + 1)
+        labels = grow(surf, seeds, np.ones(len(labels))) - 1
+        labels = np.maximum(labels, 0)
+    return labels
+
+
+def segment(v, f, sensitivity=0.5, progress=lambda x, m="": None):
+    """Labels per vertex (0 = gum, 1.. = teeth from -X round the front to +X) and a list of Tooth."""
+    progress(0.05, "Preparing the scan")
+    wv, wf = work_mesh(v, f)
+    surf = Surface(wv, wf)
+    progress(0.4, "Following the arch")
+    pts, s = arch_curve(surf.v)
+    p = _profiles(surf, pts, s)
+    floor = np.percentile(surf.v[:, 1], 2)
+    first, last = _tooth_range(p["top"], floor)
+    cuts = _trim_ends(_boundaries(p["score"], first, last, sensitivity), p, floor)
+    if len(cuts) < 2:
+        raise SegmentationError("No borders between teeth were found. Try a higher sensitivity.")
+    progress(0.6, "Finding the tooth borders")
+    pos = p["bins"]
+    tooth = np.clip(np.searchsorted(cuts, pos, side="right"), 0, len(cuts))      # 1..n between cuts
+    tooth[(pos < cuts[0]) | (pos >= cuts[-1])] = 0
+    left, right = cuts[np.maximum(tooth - 1, 0)], cuts[np.minimum(tooth, len(cuts) - 1)]
+    inside = np.minimum(pos - left, right - pos) / np.maximum(right - left, 1)
+    crown = (tooth > 0) & (inside > 0.22) & (p["depth"] < 2.8) & (np.abs(p["off"]) < 4.5)
+    shelf = (p["depth"] > 6) & (surf.n[:, 1] > 0.7) & (np.abs(p["off"]) > 6)       # palate or ridge beside a tooth
+    away = shelf | (p["depth"] > 11.5) | (p["dist"] > 10) | (pos < cuts[0] - 8) | (pos > cuts[-1] + 8)
+    seeds = np.where(crown, tooth, np.where(away, len(cuts), 0))                 # len(cuts) = gum
+    hollow = np.clip(surf.smooth(surf.per_vertex(-surf.bend), 1), 0, 1.5)
+    cost = 0.05 + 25 * hollow ** 2 + np.where(p["depth"] > 8, 0.1, 0)
+    labels = grow(surf, seeds, cost)
+    labels[labels == len(cuts)] = 0
+    labels = clean_labels(surf, labels)
+    progress(0.8, "Transferring to the full scan")
+    _, near = cKDTree(surf.v).query(v, workers=-1)
+    full = labels[near].astype(np.uint8)
+    # teeth
+    where = s[0] + cuts * STEP
+    split = np.abs(where).argmin() if np.abs(where).min() < 4 else np.searchsorted(where, 0)
+    strength = p["score"][cuts]
+    teeth = []
+    for k in range(1, len(cuts)):
+        m = labels == k
+        if not m.any():
+            continue
+        top = m & (p["depth"] < 3)
+        side = -1 if k <= split else 1
+        teeth.append(Tooth(k, surf.v[top if top.any() else m].mean(axis=0), float(where[k] - where[k - 1]), side,
+                           int(split - k + 1) if side < 0 else int(k - split),
+                           float(np.clip(min(strength[k - 1], strength[k]) / 1.2, 0, 1))))
+    return full, teeth

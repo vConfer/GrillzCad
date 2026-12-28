@@ -7,12 +7,16 @@ To add a tool: write a function in a module in this package, decorate it with
 
 Objects travel as arrays v0, f0, v1, f1, ... with meta["objects"][i] holding the
 name and the 4x4 world matrix (column-major, as in three.js).
+
+An object can carry labels{i}: one byte per vertex that marks teeth on a scan or
+the inner surface of a grill. When an operation returns new meshes without labels,
+they are carried over from the first object by position.
 """
 import importlib
 
 import numpy as np
 
-MODULES = ("files", "mesh_tools", "booleans", "shapes")
+MODULES = ("files", "mesh_tools", "booleans", "shapes", "dental", "offsets")
 _REGISTRY = {}
 
 
@@ -59,7 +63,26 @@ def mesh_arrays(meshes):
 def run_op(name, ctx, meta, arrays):
     if name not in _REGISTRY:
         raise GeometryError(f"Unknown operation '{name}'")
-    return _REGISTRY[name](ctx, meta, arrays)
+    meta_out, out = _REGISTRY[name](ctx, meta, arrays)
+    lab = arrays.get("labels0")
+    if lab is not None and lab.any() and "v0" in out:
+        for k in [k[1:] for k in out if k[0] == "v" and k[1:].isdigit()]:
+            if f"labels{k}" not in out:
+                new = carry_labels(arrays["v0"], arrays["f0"], lab, out[f"v{k}"])
+                if new.any():
+                    out[f"labels{k}"] = new
+    return meta_out, out
+
+
+def carry_labels(v, f, labels, new_v):
+    """Labels for new vertices from the closest old vertex; surfaces that moved away get none."""
+    from scipy.spatial import cKDTree
+    f = f.astype(np.int64)
+    edge = np.linalg.norm(v[f] - v[np.roll(f, -1, axis=1)], axis=2)
+    reach = np.zeros(len(v))
+    np.maximum.at(reach, f.ravel(), np.maximum(edge, np.roll(edge, 1, axis=1)).ravel())
+    d, k = cKDTree(v).query(new_v, workers=-1)
+    return np.where(d <= np.minimum(reach[k], 0.6), labels[k], 0).astype(np.uint8)
 
 
 for _m in MODULES:
