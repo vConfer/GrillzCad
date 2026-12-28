@@ -147,27 +147,37 @@ export function paintStones(mesh: MeshData, stones: Stone[], at: Vector3, n: Vec
     added.push(s)
     return true
   }
-  for (let guard = 0; guard < 200; guard++) {
+  // Seats lie below the surface, so on a round surface the stones have to stand a little further apart.
+  const WIDER = [1.004, 1.03, 1.06, 1.1]
+  const clear = (q: Vector3, near: Stone[]) => near.every((s) => v3(s.p).distanceTo(q) > 0.97 * (seatRadius(s.d, seat) + seatRadius(d, seat) + seat.metal))
+  for (let guard = 0; guard < 300; guard++) {
     // the spots that touch two stones at once make the rows
-    const near = all.filter((s) => v3(s.p).distanceTo(at) < radius + 1.6 * pitch), spots: [number, Vector3][] = []
-    for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
-      const a = v3(near[i].p), b = v3(near[j].p), l = a.distanceTo(b)
-      const ra = seatRadius(near[i].d, seat) + seatRadius(d, seat) + seat.metal, rb = seatRadius(near[j].d, seat) + seatRadius(d, seat) + seat.metal
-      if (l < 1e-6 || l > 0.999 * (ra + rb) || l > 1.45 * pitch) continue
-      const x = (l * l + ra * ra - rb * rb) / (2 * l), h = Math.sqrt(Math.max(0, ra * ra - x * x))
-      const dir = b.clone().sub(a).divideScalar(l), side = new Vector3().crossVectors(v3(near[i].n), dir).normalize()
-      for (const k of [1, -1]) {
-        const q = a.clone().addScaledVector(dir, x).addScaledVector(side, k * h * 1.006)
-        if (q.distanceTo(at) <= radius) spots.push([q.distanceTo(at), q])
+    const near = all.filter((s) => v3(s.p).distanceTo(at) < radius + 1.6 * pitch)
+    const paired = WIDER.some((wide) => {
+      const spots: [number, Vector3][] = []
+      for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+        const a = v3(near[i].p), b = v3(near[j].p), l = a.distanceTo(b)
+        const ra = wide * (seatRadius(near[i].d, seat) + seatRadius(d, seat) + seat.metal), rb = wide * (seatRadius(near[j].d, seat) + seatRadius(d, seat) + seat.metal)
+        if (l < 1e-6 || l > 0.999 * (ra + rb) || l > 1.45 * pitch) continue
+        const x = (l * l + ra * ra - rb * rb) / (2 * l), h = Math.sqrt(Math.max(0, ra * ra - x * x))
+        const dir = b.clone().sub(a).divideScalar(l), side = new Vector3().crossVectors(v3(near[i].n), dir).normalize()
+        for (const k of [1, -1]) {
+          const q = a.clone().addScaledVector(dir, x).addScaledVector(side, k * h)
+          if (q.distanceTo(at) <= radius && clear(q, near)) spots.push([q.distanceTo(at), q])
+        }
       }
-    }
-    spots.sort((a, b) => a[0] - b[0])
-    if (spots.some(([, q]) => fits(q))) continue
-    if (fits(at)) continue
-    // a single neighbour: continue from it towards the brush
-    const one = near.map((s) => [v3(s.p).distanceTo(at), s] as const).filter(([l]) => l < pitch * 1.02 && l > 1e-6).sort((a, b) => b[0] - a[0])[0]
-    if (one && fits(v3(one[1].p).addScaledVector(at.clone().sub(v3(one[1].p)).normalize(), pitch * 1.004))) continue
-    break
+      return spots.sort((a, b) => a[0] - b[0]).some(([, q]) => fits(q))
+    })
+    if (paired) continue
+    if (clear(at, near) && fits(at)) continue
+    // beside a single stone: towards the brush first, then level with it, so that one dab fills the whole brush
+    const beside = near.some((s) => {
+      const p = v3(s.p), [x, y] = tangents(v3(s.n)), to = at.clone().sub(p), r = seatRadius(s.d, seat) + seatRadius(d, seat) + seat.metal
+      const ways = [0, 180, 60, 120, 240, 300].map((a) => x.clone().multiplyScalar(Math.cos(a * Math.PI / 180)).addScaledVector(y, Math.sin(a * Math.PI / 180)))
+      if (to.length() > 0.05) ways.unshift(to.normalize())
+      return ways.some((w) => WIDER.some((wide) => { const q = p.clone().addScaledVector(w, r * wide); return clear(q, near) && fits(q) }))
+    })
+    if (!beside) break
   }
   return added
 }

@@ -36,9 +36,13 @@ Each phase ends with working, tested tools. What is done and what is known to be
 - **Relief**: moves the inner vertices into the metal, fades out around the area, and stops at the wall limit. For the way off it measures again and repeats.
 - **Cross-section** (`frontend/src/core/section.ts`): cut in the browser with the BVH, so it follows the slider.
 
-## Phase 4: jewelry design
+## Phase 4: jewelry design (done)
 
-Bring `engine/pave_layout.py`, `stone_geometry.py` and `setting_engine.py` into the app as operations. Default: flush-set 1.3 mm round moissanite, minimal visible metal. Seats get their own profile settings and a warning when they thin the wall or reach the inner surface. Then text and SVG/PNG logos that follow the tooth surface.
+- **Layout, then build.** Stones, prongs and texts are data on an object (`frontend/src/core/gems.ts`), in the object's own coordinates, with undo and project files. `set_jewelry` cuts and joins on a copy; the metal with its layout stays.
+- **Packing** (`backend/geometry/charts.py`, `pave.py`): each tooth front is flattened with little distortion, rows are laid in the flat chart, and every distance is checked in 3D between the seats, so stones do not bunch or overlap on a curve.
+- **Seats** (`gems.py`): a bore, a bearing ring and a pavilion cone from the stone's proportions, plus clearance, allowance and an optional hole. All seats are cut in one Boolean.
+- **Wall check** (`jewelry.py`): distance from the real cutter to the other side of the metal, per seat.
+- **Lettering** (`lettering.py`): outlines from fonts, SVG or pictures are cut into small pieces, mapped through the same chart and lifted along the normals into a closed solid.
 
 ## Phase 5: manufacturing and rendering
 

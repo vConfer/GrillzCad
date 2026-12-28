@@ -6,10 +6,12 @@ if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv 2>nul || py -3 -m venv .venv || python -m venv .venv
   if errorlevel 1 goto nopython
 )
-if not exist ".venv\gcad-ready.txt" (
+rem Install the packages the first time, and again when a new version needs others.
+fc /b "requirements.txt" ".venv\gcad-ready.txt" >nul 2>&1
+if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt
   if errorlevel 1 goto failed
-  echo ok> ".venv\gcad-ready.txt"
+  copy /y "requirements.txt" ".venv\gcad-ready.txt" >nul
 )
 if not exist "frontend\dist\index.html" (
   echo Building the interface, which needs Node.js 22 or newer...

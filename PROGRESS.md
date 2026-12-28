@@ -59,6 +59,19 @@ On the real scan with a grill over the front six teeth: 98 % of the inside withi
 
 Checked against shapes with known answers: clearance and overlap within 0.01 mm, grip within 0.012 mm, wall within 0.03 mm.
 
+## Phase 4: jewelry design (done)
+
+| Area | Working |
+| --- | --- |
+| Stones | Sizes 0.8 to 2.0 mm and custom; place, paint, erase, select, move, tilt, raise, resize; snap to the surface; fill teeth, masked areas and curves; staggered, rows and outline patterns; rows on a curve; metal spacing |
+| Seats | Real cutters with diameter, depth, girdle position, bearing, clearance, casting allowance, back opening; flush, pavé, bead and prong settings; own stone proportions |
+| Warnings | Seats that break through, leave too little metal or overlap; the wall that is needed; one click to build the grill thicker or leave the stones out |
+| Prongs | By hand or automatic, shared or per stone, rounded or tapered, joined to the metal |
+| Text and logos | Included, system and own fonts; SVG, PNG and JPG; raised or engraved; follows the surface; single letters can be moved, turned and resized; thinnest stroke and wall |
+| Build | Makes a new object and keeps the metal and the layout for changes |
+
+On the real scan, front six teeth, wall 1.2 mm: 188 flush stones of 1.3 mm, 12 of them with less than 0.3 mm below the seat (at the grooves). Without those, 176 seats are cut into one closed piece, volume 946 to 841 mm³. Filling takes about 20 s, cutting a few seconds. With a wall of 0.8 mm, 161 of 165 seats break through.
+
 ## Known limits
 
 - Drawing speed has been tested with software rendering only, not on a real laptop graphics card.
@@ -82,8 +95,16 @@ Checked against shapes with known answers: clearance and overlap within 0.01 mm,
 - The wall map ignores the rounded edge, about 0.5 mm wide.
 - Between the 0.5 mm steps after the first 3 mm of the way off, a short collision can be missed.
 - Curves for borders and trimming, and drawn cuts, need a closed solid for clean results. On an open scan a cut follows the triangles.
+- Stones are round only.
+- Beads and prongs are cut back where they reach over a seat, so that stones can drop in after casting. Pushing them over the stone is hand work and is not simulated.
+- Beads under about 0.3 mm and strokes under 0.2 mm may not fill when cast. The app warns, but the limit depends on the caster.
+- The metal check covers each seat on its own. It does not judge the strength of the whole piece.
+- Rows are laid tooth by tooth; they do not continue over the grooves.
+- Text across a deep groove is bridged with *Even out*, not bent into it. Scripts that need joined letter shaping, such as Arabic, are not supported.
+- The thinnest stroke is an estimate, within about 10 % on straight strokes and less exact on short, thick shapes.
+- Building the grill thicker moves the outside further out, which changes the bite.
 - Nothing here has been checked against a cast piece. Test fitting is still necessary.
 
 ## Next
 
-Phase 4, jewelry design: stones, seats, prongs, text and logos; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
+Phase 5, manufacturing and rendering: weight, casting compensation, materials and pictures; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
