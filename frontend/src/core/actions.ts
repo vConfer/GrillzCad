@@ -6,12 +6,13 @@ import { applyMatrix, type MeshData } from './meshData'
 import { createMesh } from './meshFactory'
 import { kernelFor } from '../sculpt/kernels'
 import type { Arrays } from './protocol'
+import type { Regions } from './regions'
 import {
   activeMesh, commit, commitStroke, get, isLocked, isVisible, objectById, selectedMeshes, set, toast,
   type BooleanKind, type PendingImport, type SceneObject,
 } from './store'
 
-type MeshObject = SceneObject & { mesh: MeshData }
+export type MeshObject = SceneObject & { mesh: MeshData }
 export const newId = () => crypto.randomUUID()
 export const IDENTITY = new Matrix4().toArray()
 
@@ -22,15 +23,19 @@ export function uniqueName(base: string, objects = get().objects) {
   for (let i = 2; ; i++) if (!taken.has(`${stem} ${i}`)) return `${stem} ${i}`
 }
 
-const make = (o: Partial<SceneObject> & { name: string }): SceneObject => ({
+export const make = (o: Partial<SceneObject> & { name: string }): SceneObject => ({
   id: newId(), type: 'mesh', parent: null, visible: true, locked: false, matrix: IDENTITY, material: 'clay', flat: false,
-  mesh: null, ...o,
+  mesh: null, regions: null, ...o,
 })
 
 /** The arrays are referenced, not copied: runOp packs them before it first waits. */
-function encode(objects: MeshObject[]): { meta: { objects: { name: string; matrix: number[] }[] }; arrays: Arrays } {
+export function encode(objects: MeshObject[]): { meta: { objects: { name: string; matrix: number[] }[] }; arrays: Arrays } {
   const arrays: Arrays = {}
-  objects.forEach((o, i) => { arrays[`v${i}`] = o.mesh.positions; arrays[`f${i}`] = o.mesh.index })
+  objects.forEach((o, i) => {
+    arrays[`v${i}`] = o.mesh.positions
+    arrays[`f${i}`] = o.mesh.index
+    if (o.mesh.hasLabels) arrays[`labels${i}`] = o.mesh.labels
+  })
   return { meta: { objects: objects.map((o) => ({ name: o.name, matrix: o.matrix })) }, arrays }
 }
 
@@ -67,11 +72,11 @@ export async function job<T>(label: string, work: (o: {
 }
 export const isBusy = () => running
 
-const meshAt = (arrays: Arrays, i: number, mask?: Float32Array) =>
-  createMesh(arrays[`v${i}`] as Float32Array, arrays[`f${i}`] as Uint32Array, mask)
+export const meshAt = (arrays: Arrays, i: number, mask?: Float32Array) =>
+  createMesh(arrays[`v${i}`] as Float32Array, arrays[`f${i}`] as Uint32Array, mask, arrays[`labels${i}`] as Uint8Array | undefined)
 
 /** Move the vertices so that the object's origin is the centre of its bounding box. */
-function centred(positions: Float32Array): [Float32Array, Vector3] {
+export function centred(positions: Float32Array): [Float32Array, Vector3] {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
   for (let i = 0; i < positions.length; i++) {
     const k = i % 3
@@ -82,9 +87,19 @@ function centred(positions: Float32Array): [Float32Array, Vector3] {
   return [applyMatrix(new Matrix4().makeTranslation(-c.x, -c.y, -c.z), positions), c]
 }
 
-function lockedCheck(objects: SceneObject[]) {
+export function lockedCheck(objects: SceneObject[]) {
   const l = objects.find((o) => isLocked(get().objects, o))
   if (l) toast('info', `'${l.name}' is locked. Unlock it in the scene list first.`)
+  return !!l
+}
+
+/** Tools that would shift the fitting surface of a grill, and with it the clearance. */
+const movesInside = (op: string, p: Record<string, unknown>) =>
+  op === 'offset' || (op === 'subdivide' && p.smooth === true) || op === 'edge_finish'
+/** True, with a message, when one of the objects has a locked fitting surface. */
+function fitCheck(objects: SceneObject[]) {
+  const l = objects.find((o) => o.regions?.kind === 'shell' && o.regions.locked)
+  if (l) toast('info', `This would change the fitting surface of '${l.name}', which is locked. Unlock it under Fit and wall first.`)
   return !!l
 }
 
@@ -176,7 +191,7 @@ export async function addSample() {
 }
 
 // ---- object management ----------------------------------------------------------
-const patch = (ids: string[], p: Partial<SceneObject>) => (all: SceneObject[]) =>
+export const patch = (ids: string[], p: Partial<SceneObject>) => (all: SceneObject[]) =>
   all.map((o) => (ids.includes(o.id) ? { ...o, ...p } : o))
 export const update = (label: string, ids: string[], p: Partial<SceneObject>) => commit(label, patch(ids, p))
 
@@ -202,7 +217,7 @@ export async function duplicateSelected() {
     const out: SceneObject[] = []
     for (const o of src) {
       out.push({ ...o, id: newId(), locked: false, name: uniqueName(o.name, [...get().objects, ...out]),
-        mesh: await createMesh(o.mesh.positions.slice(), o.mesh.index.slice(), o.mesh.mask.slice()) })
+        mesh: await createMesh(o.mesh.positions.slice(), o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) })
     }
     return out
   })
@@ -272,6 +287,7 @@ const cleaned = (m: Matrix4) => {
 export function transformObjects(label: string, ids: string[], delta: Matrix4) {
   const targets = ids.map(objectById).filter((o): o is MeshObject => !!o?.mesh)
   if (!targets.length || lockedCheck(targets) || !(delta.determinant() > 1e-9)) return
+  if (!isRigid(delta) && fitCheck(targets)) return
   const next = new Map(targets.map((o) => {
     const old = new Matrix4().fromArray(o.matrix), full = delta.clone().multiply(old)
     if (isRigid(delta)) return [o.id, { ...o, matrix: cleaned(full).toArray() }]
@@ -355,8 +371,8 @@ export async function mirrorSelected(axis: 0 | 1 | 2, plane: 'object' | 'world',
       const { rigid, local } = bake(s.clone().multiply(old), old)
       const index = o.mesh.index.slice()
       for (let i = 0; i < index.length; i += 3) { const t = index[i]; index[i] = index[i + 1]; index[i + 1] = t }
-      const mesh = await createMesh(applyMatrix(local, o.mesh.positions), index, o.mesh.mask.slice())
-      out.push({ ...o, mesh, matrix: rigid.toArray(), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
+      const mesh = await createMesh(applyMatrix(local, o.mesh.positions), index, o.mesh.mask.slice(), o.mesh.labels.slice())
+      out.push({ ...o, mesh, matrix: rigid.toArray(), regions: mirroredRegions(o.regions, axis), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
     }
     return out
   })
@@ -365,13 +381,21 @@ export async function mirrorSelected(axis: 0 | 1 | 2, plane: 'object' | 'world',
   else commit('Mirror', (all) => all.map((o) => made.find((m) => m.id === o.id) ?? o))
 }
 
+/** Left and right teeth change places in a mirror. */
+function mirroredRegions(r: Regions | null, axis: number): Regions | null {
+  if (r?.kind === 'teeth' && axis === 0) {
+    return { ...r, teeth: r.teeth.map((t) => ({ ...t, fdi: t.fdi ? [0, 20, 10, 40, 30][Math.floor(t.fdi / 10)] + (t.fdi % 10) : 0 })) }
+  }
+  return r?.kind === 'shell' ? { ...r, direction: r.direction.map((x, i) => (i === axis ? -x : x)) } : r
+}
+
 /** Move the object's origin (the symmetry centre) to the middle of its bounding box. */
 export async function centreOrigin(id: string) {
   const o = objectById(id) as MeshObject
   const made = await job('Centring the origin', async () => {
     const [v, c] = centred(o.mesh.positions)
     const matrix = new Matrix4().fromArray(o.matrix).multiply(new Matrix4().makeTranslation(c.x, c.y, c.z)).toArray()
-    return { matrix, mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice()) }
+    return { matrix, mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) }
   })
   if (made) update('Centre origin', [id], made)
 }
@@ -394,9 +418,9 @@ type ToolResult = { report: MeshReport; log: string[] }
 
 export async function meshTool(op: string, label: string, params: Record<string, unknown>, id?: string) {
   const o = (id ? objectById(id) : activeMesh()) as MeshObject | null
-  if (!o?.mesh || lockedCheck([o])) return
+  if (!o?.mesh || lockedCheck([o]) || (movesInside(op, params) && fitCheck([o]))) return
   const e = encode([o])
-  if (op === 'refine_masked') e.arrays.mask0 = o.mesh.mask
+  if (op === 'refine_masked' || params.masked) e.arrays.mask0 = o.mesh.mask
   const before = o.mesh.triangleCount
   const r = await job(label, async (c) => {
     const r = await runOp<ToolResult>(op, { ...e.meta, params }, e.arrays, c)
@@ -473,8 +497,10 @@ export async function applyBoolean() {
   toast('ok', keep ? 'Done. The original objects are kept, hidden, in the scene list.' : 'Done.')
 }
 
-async function replaceWith(op: string, label: string, objs: MeshObject[], params: object, names: (i: number) => string, keep: boolean) {
+export async function replaceWith(op: string, label: string, objs: MeshObject[], params: object, names: (i: number) => string, keep: boolean,
+  extra: Arrays = {}) {
   const e = encode(objs)
+  Object.assign(e.arrays, extra)
   const made = await job(label, async (c) => {
     const r = await runOp<BoolResult>(op, { ...e.meta, params }, e.arrays, c)
     const out: SceneObject[] = []

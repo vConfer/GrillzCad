@@ -15,25 +15,30 @@ export class MeshData {
   readonly geometry = new BufferGeometry()
   readonly bvh: MeshBVH
   readonly mask: Float32Array
+  /** teeth on a scan, or the inner surface of a grill; 0 = nothing (see regions.ts) */
+  readonly labels: Uint8Array
   readonly normals: Float32Array
   readonly adjacency: Adjacency
   readonly border: Uint8Array
   /** changes with every edit; used to know when saved or cached results are stale */
   version = 0
+  labelVersion = 0
   private dirty: Uint8Array
 
-  constructor(readonly positions: Float32Array, readonly index: Uint32Array, p: Prepared, mask?: Float32Array) {
+  constructor(readonly positions: Float32Array, readonly index: Uint32Array, p: Prepared, mask?: Float32Array, labels?: Uint8Array) {
     const n = positions.length / 3
     this.normals = p.normals
     this.adjacency = p.adjacency
     this.border = p.border
     this.mask = mask && mask.length === n ? mask : new Float32Array(n)
+    this.labels = labels && labels.length === n ? labels : new Uint8Array(n)
     this.dirty = new Uint8Array(Math.ceil(n / BLOCK))
     const g = this.geometry
-    const attribute = (a: Float32Array, size: number) => new BufferAttribute(a, size).setUsage(DynamicDrawUsage)
+    const attribute = (a: Float32Array | Uint8Array, size: number) => new BufferAttribute(a, size).setUsage(DynamicDrawUsage)
     g.setAttribute('position', attribute(positions, 3))
     g.setAttribute('normal', attribute(this.normals, 3))
     g.setAttribute('gcMask', attribute(this.mask, 1))
+    g.setAttribute('gcLabel', attribute(this.labels, 1))
     g.setIndex(new BufferAttribute(index, 1))
     this.bvh = MeshBVH.deserialize(p.bvh, g, { setIndex: false })
     this.updateBounds()
@@ -41,10 +46,11 @@ export class MeshData {
 
   get vertexCount() { return this.positions.length / 3 }
   get triangleCount() { return this.index.length / 3 }
+  get hasLabels() { return this.labels.some((x) => x > 0) }
 
   /** Approximate memory in bytes, used to limit the undo history. */
   get bytes() {
-    return this.positions.byteLength * 2 + this.mask.byteLength + this.index.byteLength * 2 +
+    return this.positions.byteLength * 2 + this.mask.byteLength + this.labels.byteLength + this.index.byteLength * 2 +
       this.adjacency.start.byteLength + this.triangleCount * 8
   }
 
@@ -57,8 +63,8 @@ export class MeshData {
   markDirty(vertex: number) { this.dirty[(vertex / BLOCK) | 0] = 1 }
 
   /** Send only the changed blocks to the GPU. */
-  upload(which: 'shape' | 'mask') {
-    const names = which === 'mask' ? ['gcMask'] : ['position', 'normal']
+  upload(which: 'shape' | 'mask' | 'label') {
+    const names = which === 'mask' ? ['gcMask'] : which === 'label' ? ['gcLabel'] : ['position', 'normal']
     const n = this.vertexCount
     for (let b = 0; b < this.dirty.length; b++) {
       if (!this.dirty[b]) continue
@@ -71,6 +77,7 @@ export class MeshData {
         a.needsUpdate = true
       }
     }
+    if (which === 'label') this.labelVersion++
     this.version++
   }
 
@@ -79,19 +86,21 @@ export class MeshData {
     this.upload('shape')
     this.dirty.fill(1)
     this.upload('mask')
+    this.dirty.fill(1)
+    this.upload('label')
   }
 
   dispose() { this.geometry.dispose() }
 
   /** Synchronous construction, for tests and very small meshes. */
-  static fromArrays(positions: Float32Array, index: Uint32Array, mask?: Float32Array) {
+  static fromArrays(positions: Float32Array, index: Uint32Array, mask?: Float32Array, labels?: Uint8Array) {
     const p = prepare(positions, index, (pos, idx) => {
       const g = new BufferGeometry()
       g.setAttribute('position', new BufferAttribute(pos, 3))
       g.setIndex(new BufferAttribute(idx, 1))
       return MeshBVH.serialize(new MeshBVH(g), { cloneBuffers: false })
     })
-    return new MeshData(positions, index, p, mask)
+    return new MeshData(positions, index, p, mask, labels)
   }
 
   /**
@@ -103,7 +112,7 @@ export class MeshData {
     const bvh = MeshBVH.serialize(this.bvh) // cloned, then fitted to the new positions
     const out = new MeshData(p, this.index, {
       normals: computeNormals(p, this.index), adjacency: this.adjacency, border: this.border, bvh,
-    }, this.mask.slice())
+    }, this.mask.slice(), this.labels.slice())
     out.bvh.refit()
     out.updateBounds()
     return out

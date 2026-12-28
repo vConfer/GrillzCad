@@ -46,7 +46,7 @@ function RightBar() {
 }
 
 function Stage() {
-  const canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null), sketch = useRef<SVGPathElement>(null)
   const empty = useStore((s) => !s.objects.length), [failed, setFailed] = useState('')
   useEffect(() => {
     let v: Viewport
@@ -55,13 +55,16 @@ function Stage() {
     v.onFrame = () => {
       const el = labels.current
       if (!el) return
-      const list = v.measureLabels()
+      const s = v.sketchPoints()
+      sketch.current?.setAttribute('d', s?.points.length ? `M${s.points.map((p) => p.map((x) => x.toFixed(1)).join(' ')).join('L')}${s.closed ? 'Z' : ''}` : '')
+      const list = [...v.measureLabels().map((m) => ({ ...m, text: `${mm(m.mm)} mm`, kind: 'measure-label' })),
+        ...v.toothLabels().map((t) => ({ ...t, kind: `tooth-label ${t.picked ? 'on' : ''}` }))]
       while (el.children.length > list.length) el.lastChild!.remove()
       list.forEach((m, i) => {
         const d = (el.children[i] ?? el.appendChild(document.createElement('div'))) as HTMLElement
-        d.className = 'measure-label'
-        d.textContent = `${mm(m.mm)} mm`
-        d.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, -130%)`
+        d.className = m.kind
+        if (d.textContent !== m.text) d.textContent = m.text
+        d.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, ${m.kind === 'measure-label' ? -130 : -50}%)`
       })
     }
     return () => { v.dispose(); setViewport(null) }
@@ -69,6 +72,7 @@ function Stage() {
   return (
     <main className="stage">
       <canvas ref={canvas} aria-label="3D view" />
+      <svg className="sketch" aria-hidden="true"><path ref={sketch} /></svg>
       <div ref={labels} className="labels" />
       <ViewCube />
       {failed && <div className="welcome"><h1>3D graphics are not available</h1><p>This browser could not start WebGL. Update the graphics driver or turn on hardware acceleration in the browser settings.</p><code>{failed}</code></div>}

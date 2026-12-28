@@ -5,6 +5,7 @@ import type { StrokeRecord, SymmetryAxes } from '../sculpt/kernel'
 import type { ExportReport, MeshReport } from './api'
 import type { MaterialId } from './materials'
 import type { MeshData } from './meshData'
+import { DEFAULT_SHELL, type Arch, type Numbering, type Regions, type ShellSettings } from './regions'
 
 export interface SceneObject {
   id: string
@@ -18,10 +19,27 @@ export interface SceneObject {
   material: MaterialId
   flat: boolean
   mesh: MeshData | null
+  /** what the labels of the mesh stand for */
+  regions: Regions | null
 }
 
-export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean'
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut'
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
+
+export interface TeethTool {
+  arch: Arch; sensitivity: number; numbering: Numbering
+  tool: 'select' | 'paint' | 'split'; radius: number; paint: 'tooth' | 'new' | 'gum'
+  /** labels picked on object `of` */
+  selected: number[]; of: string | null
+}
+/** Curve on a surface: control points in the object's coordinates. */
+export interface SurfaceCurve { object: string; points: [number, number, number][]; closed: boolean }
+export interface CurveTool {
+  width: number; height: number; profile: 'flat' | 'round'; place: 'centre' | 'left' | 'right'; rounding: number; depth: number
+}
+/** Shape drawn on the screen: points in view units, and two planes across the view (origin, x, y) in world space. */
+export interface Outline { points: [number, number][]; near: number[]; far: number[] }
+export interface CutTool { shape: 'lasso' | 'polygon' | 'rectangle' | 'ellipse'; keep: 'outside' | 'inside' | 'both' }
 
 export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number] }
 export interface Preview { meshes: MeshData[]; matrix: number[]; hidden: string[]; key: string; volumeBefore: number | null }
@@ -73,6 +91,12 @@ interface State {
   view: ViewSettings
   slice: { axis: 0 | 1 | 2; offset: number; keep: 'both' | 'above' | 'below' }
   boolean: { kind: BooleanKind; keep: boolean; live: boolean }
+  teeth: TeethTool
+  shell: ShellSettings
+  curve: SurfaceCurve | null
+  curveTool: CurveTool
+  outline: Outline | null
+  cut: CutTool
   measurements: Measurement[]
   measureSnap: boolean
   preview: Preview | null
@@ -99,6 +123,9 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
   brushes: Object.fromEntries(BRUSHES.map((b) => [b, brushDefaults(b)])) as Record<BrushId, BrushSettings>,
   symmetry: [false, false, false], gizmoSpace: 'world', snap: false, view: loadView(),
   slice: { axis: 1, offset: 0, keep: 'both' }, boolean: { kind: 'subtract', keep: true, live: true },
+  teeth: { arch: 'upper', sensitivity: 0.5, numbering: 'fdi', tool: 'select', radius: 1.5, paint: 'tooth', selected: [], of: null },
+  shell: DEFAULT_SHELL, curve: null, outline: null, cut: { shape: 'lasso', keep: 'outside' },
+  curveTool: { width: 0.5, height: 0.3, profile: 'flat', place: 'centre', rounding: 0.1, depth: 1.5 },
   measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
   job: null, toasts: [], dialog: null, panels: { right: true, left: true }, history: { past: [], future: [] },
 })))
@@ -141,7 +168,7 @@ export const activeMesh = (s: Pick<State, 'objects' | 'selection'> = get()) => s
 const MAX_STEPS = 200
 const MAX_BYTES = 700e6
 
-function push(e: HistoryEntry) {
+export function push(e: HistoryEntry) {
   set((s) => {
     const past = [...s.history.past, e]
     let bytes = past.reduce((a, b) => a + b.bytes, 0)
@@ -157,7 +184,7 @@ export function commit(label: string, change: (o: SceneObject[]) => SceneObject[
   const after = { objects, selection: (selection ?? before.selection).filter((id) => objects.some((o) => o.id === id)) }
   const kept = new Set(after.objects.map((o) => o.mesh))
   const bytes = before.objects.reduce((a, o) => a + (o.mesh && !kept.has(o.mesh) ? o.mesh.bytes : 0), 0)
-  set({ ...after, preview: null })
+  set({ ...after, preview: null, outline: null })
   push({ label, bytes, undo: () => set({ ...before, preview: null }), redo: () => set({ ...after, preview: null }) })
 }
 

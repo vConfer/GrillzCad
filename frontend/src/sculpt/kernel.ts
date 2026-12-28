@@ -31,7 +31,7 @@ export interface Dab {
 }
 
 export interface StrokeRecord {
-  kind: 'shape' | 'mask'
+  kind: 'shape' | 'mask' | 'label'
   vertices: Uint32Array
   before: Float32Array
   after: Float32Array
@@ -66,10 +66,13 @@ export class SculptKernel {
   private touched: Uint8Array     // vertex already recorded in this stroke
   private record = new Growing()
   private before: number[] | Float32Array = []
-  private kind: 'shape' | 'mask' = 'shape'
+  private kind: StrokeRecord['kind'] = 'shape'
   private anchors: Region[] = []
   private anchorPos: Float32Array[] = []
   private trimPlanes: { p: V3; n: V3 }[] = []
+
+  /** Vertices with this label never move (the fitting surface of a grill). 0 = nothing is locked. */
+  guard = 0
 
   constructor(readonly mesh: MeshData) {
     this.seen = new Uint32Array(mesh.vertexCount)
@@ -77,8 +80,12 @@ export class SculptKernel {
     this.touched = new Uint8Array(mesh.vertexCount)
   }
 
-  begin(brush: BrushId) {
-    this.kind = brush === 'mask' ? 'mask' : 'shape'
+  private store(kind: StrokeRecord['kind']) {
+    return kind === 'mask' ? this.mesh.mask : kind === 'label' ? this.mesh.labels : this.mesh.positions
+  }
+
+  begin(brush: BrushId | 'label') {
+    this.kind = brush === 'mask' || brush === 'label' ? brush : 'shape'
     this.record.length = 0
     this.before = new Float32Array(4096 * 3)
     this.anchors = []
@@ -92,13 +99,25 @@ export class SculptKernel {
     const vertices = this.record.data.slice(0, n)
     for (let i = 0; i < n; i++) this.touched[vertices[i]] = 0
     if (!n) return null
-    const size = this.kind === 'mask' ? 1 : 3
-    const src = this.kind === 'mask' ? this.mesh.mask : this.mesh.positions
+    const size = this.kind === 'shape' ? 3 : 1, src = this.store(this.kind)
     const after = new Float32Array(n * size)
     for (let i = 0; i < n; i++) for (let k = 0; k < size; k++) after[i * size + k] = src[vertices[i] * size + k]
     const before = (this.before as Float32Array).slice(0, n * size)
     this.mesh.updateBounds()
     return { kind: this.kind, vertices, before, after }
+  }
+
+  /** Give every vertex under the brush a label. Surfaces facing away are left alone. */
+  paintLabel(center: Vector3, normal: Vector3, radius: number, label: number) {
+    const g = this.query(center.toArray(), radius, normal.toArray(),
+      { falloff: 'flat', hardness: 0, frontOnly: true } as BrushSettings, false)
+    for (let i = 0; i < g.count; i++) {
+      const v = g.vertices[i]
+      if (g.weights[i] < 0.5 || this.mesh.labels[v] === label) continue
+      this.save(v)
+      this.mesh.labels[v] = label
+      this.mesh.markDirty(v)
+    }
   }
 
   /** Apply a dab, repeated for every combination of symmetry planes through the object origin. */
@@ -126,7 +145,7 @@ export class SculptKernel {
 
   // ---- region ---------------------------------------------------------------
   private query(c: V3, r: number, n: V3, s: BrushSettings, useMask: boolean): Region {
-    const { positions: p, normals, index, mask, bvh } = this.mesh
+    const { positions: p, normals, index, mask, labels, bvh } = this.mesh, guard = useMask ? this.guard : 0
     const pass = ++this.pass
     const vertices = new Growing()
     const weights: number[] = []
@@ -137,6 +156,7 @@ export class SculptKernel {
         const v = index[i]
         if (this.seen[v] === pass) continue
         this.seen[v] = pass
+        if (guard && labels[v] === guard) continue
         const o = v * 3
         const dx = p[o] - c[0], dy = p[o + 1] - c[1], dz = p[o + 2] - c[2]
         const d2 = dx * dx + dy * dy + dz * dz
@@ -189,7 +209,7 @@ export class SculptKernel {
   private save(v: number) {
     if (this.touched[v]) return
     this.touched[v] = 1
-    const size = this.kind === 'mask' ? 1 : 3
+    const size = this.kind === 'shape' ? 3 : 1
     const at = this.record.length * size
     let b = this.before as Float32Array
     if (at + size > b.length) {
@@ -197,7 +217,7 @@ export class SculptKernel {
       g.set(b)
       this.before = b = g
     }
-    const src = this.kind === 'mask' ? this.mesh.mask : this.mesh.positions
+    const src = this.store(this.kind)
     for (let k = 0; k < size; k++) b[at + k] = src[v * size + k]
     this.record.push(v)
   }
@@ -448,11 +468,10 @@ export class SculptKernel {
 
   /** Put recorded values back (undo) or forward (redo). */
   restore(r: StrokeRecord, to: 'before' | 'after') {
-    const src = r[to], size = r.kind === 'mask' ? 1 : 3
-    const dst = r.kind === 'mask' ? this.mesh.mask : this.mesh.positions
+    const src = r[to], size = r.kind === 'shape' ? 3 : 1, dst = this.store(r.kind)
     for (let i = 0; i < r.vertices.length; i++) {
       for (let k = 0; k < size; k++) dst[r.vertices[i] * size + k] = src[i * size + k]
-      if (r.kind === 'mask') this.mesh.markDirty(r.vertices[i])
+      if (r.kind !== 'shape') this.mesh.markDirty(r.vertices[i])
     }
     if (r.kind === 'shape') {
       this.updateNormals(r.vertices, r.vertices.length)

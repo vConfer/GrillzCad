@@ -5,7 +5,8 @@ import { viewport } from '../viewport/instance'
 import { chooseFile, toggleFullscreen } from './TopBar'
 import { lookFrom, type ViewName } from './ViewCube'
 
-const MODES: Record<string, Mode> = { q: 'select', w: 'translate', e: 'rotate', r: 'scale', s: 'sculpt', m: 'measure', b: 'boolean', x: 'slice' }
+const MODES: Record<string, Mode> = { q: 'select', w: 'translate', e: 'rotate', r: 'scale', s: 'sculpt', m: 'measure', b: 'boolean', x: 'slice',
+  t: 'teeth', g: 'grill', c: 'curve', k: 'cut' }
 const SIDES: ViewName[] = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom']
 
 export function onKey(e: KeyboardEvent) {
@@ -33,6 +34,10 @@ export function onKey(e: KeyboardEvent) {
     case 'f': return viewport()?.focus()
     case 'o': return setView({ projection: get().view.projection === 'perspective' ? 'orthographic' : 'perspective' })
     case '[': case ']': {
+      if (get().mode === 'teeth') {
+        const { teeth } = get()
+        return set({ teeth: { ...teeth, radius: Math.min(8, Math.max(0.2, teeth.radius * (k === '[' ? 1 / 1.15 : 1.15))) } })
+      }
       const b = get().brushes[get().brush]
       return setBrush({ radius: Math.min(20, Math.max(0.1, b.radius * (k === '[' ? 1 / 1.15 : 1.15))) })
     }
@@ -47,8 +52,9 @@ export function onKey(e: KeyboardEvent) {
       const p = get().panels, on = !(p.left || p.right)
       return set({ panels: { left: on, right: on } })
     }
+    case 'enter': return get().mode === 'cut' ? viewport()?.closeOutline() : undefined
     case 'escape':
-      viewport()?.cancelPending()
+      if (viewport()?.cancelPending()) return
       if (get().preview) return set({ preview: null, boolean: { ...get().boolean, live: false } })
       return set({ mode: 'select' })
   }

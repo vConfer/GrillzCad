@@ -68,6 +68,10 @@ input[type=color] { width: 34px; height: 22px; padding: 0; border: 0; background
 .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .measure-label { position: absolute; left: 0; top: 0; padding: 2px 7px; border-radius: 4px; background: #16181be0; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 
+.tooth-label { position: absolute; left: 0; top: 0; min-width: 22px; padding: 0 5px; border-radius: 4px; background: #16181bb0; color: var(--text); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.tooth-label.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.sketch { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sketch path { fill: #d9b36c22; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; }
 .statusbar { grid-area: status; display: flex; align-items: center; gap: 22px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .job { margin-left: auto; display: flex; align-items: center; gap: 9px; }
 .job progress { width: 130px; height: 5px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--raised); }
@@ -201,3 +205,7 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
 }
 @media (pointer: coarse) { button { min-height: 36px; } .item { height: 38px; } input[type=range] { height: 30px; } .xyz .number input { padding: 7px 0; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.teeth { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; }
+.teeth button { min-height: 32px; padding: 2px 0; border-bottom: 3px solid var(--tooth); font-variant-numeric: tabular-nums; }
+.value.error { color: var(--bad); }

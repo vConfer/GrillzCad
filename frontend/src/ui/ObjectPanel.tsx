@@ -5,7 +5,9 @@ import { analyzeObject, autoOrient, centreOrigin, mergeSelected, meshTool, mirro
 import type { ExportReport } from '../core/api'
 import { MATERIALS, type MaterialId } from '../core/materials'
 import { activeMesh, selectedMeshes, useStore } from '../core/store'
-import { mm, NumberField, Row, Section, Slider, Toggle } from './controls'
+import { mm, NumberField, Row, Section, Segmented, Slider, Toggle } from './controls'
+import { edgeFinish } from '../core/dental'
+import { GrillReport } from './DentalPanels'
 import { Report } from './Report'
 import { statsOf } from './ToolPanel'
 
@@ -25,6 +27,7 @@ export function ObjectPanel() {
   const size = o.mesh.geometry.boundingBox!.getSize(new Vector3()).toArray(), s = statsOf(o.mesh)
   return (
     <>
+      <GrillReport />
       <Section id="object" title={many > 1 ? `${o.name} (last of ${many})` : o.name}>
         <div className="xyz">
           <span /><b className="axis-X">X</b><b className="axis-Y">Y</b><b className="axis-Z">Z</b>
@@ -48,8 +51,47 @@ export function ObjectPanel() {
         <div className="buttons three">{AXES.map((a, i) => <button key={a} onClick={() => void mirrorSelected(i as 0, mirrorCopy ? 'world' : 'object', mirrorCopy)}>Mirror {a}</button>)}</div>
         <Toggle label="Mirror a copy across the world centre" checked={mirrorCopy} onChange={setMirrorCopy} />
       </Section>
+      <ThicknessPanel key={`t${o.id}`} id={o.id} open={s.open} />
+      <EdgePanel key={`e${o.id}`} id={o.id} />
       <MeshPanel key={o.id} id={o.id} triangles={o.mesh.triangleCount} many={many} />
     </>
+  )
+}
+
+function ThicknessPanel({ id, open }: { id: string; open: boolean }) {
+  const [wall, setWall] = useState(1), [distance, setDistance] = useState(0.3), [detail, setDetail] = useState(0.15)
+  const [side, setSide] = useState<'outside' | 'inside' | 'both'>('outside')
+  const busy = useStore((s) => !!s.job)
+  return (
+    <Section id="thickness" title="Offset and thickness" open={false}>
+      {open ? <>
+        <Slider label="Thickness" unit="mm" min={0.1} max={5} value={wall} onChange={setWall} />
+        <Segmented label="Side" value={side} onChange={setSide} options={[{ value: 'outside', label: 'Outside' }, { value: 'both', label: 'Both' }, { value: 'inside', label: 'Inside' }]} />
+        <div className="buttons"><button disabled={busy} onClick={() => void meshTool('solidify', 'Solidify', { thickness: wall, side, detail }, id)} title="Turns an open surface into a solid sheet">Solidify</button></div>
+      </> : <>
+        <Slider label="Wall" unit="mm" min={0.2} max={5} value={wall} onChange={setWall} />
+        <div className="buttons"><button disabled={busy} onClick={() => void meshTool('hollow', 'Hollow', { wall, detail }, id)} title="Leaves a wall of this thickness; the outside does not change">Hollow</button></div>
+        <Slider label="Offset" unit="mm" min={-3} max={3} value={distance} onChange={setDistance} title="Positive grows, negative shrinks" />
+        <div className="buttons"><button disabled={busy || Math.abs(distance) < 0.01} onClick={() => void meshTool('offset', 'Offset', { distance, detail }, id)}>Offset surface</button></div>
+      </>}
+      <Slider label="Detail" unit="mm" log min={0.05} max={0.5} value={detail} onChange={setDetail} title="Smaller is finer and slower" />
+    </Section>
+  )
+}
+
+function EdgePanel({ id }: { id: string }) {
+  const [style, setStyle] = useState<'round' | 'chamfer' | 'bevel'>('round'), [size, setSize] = useState(0.3), [second, setSecond] = useState(0.15)
+  const [angle, setAngle] = useState(30), [masked, setMasked] = useState(false), busy = useStore((s) => !!s.job)
+  return (
+    <Section id="edges" title="Edges" open={false}>
+      <Segmented label="Edge finish" value={style} onChange={setStyle} options={[{ value: 'round', label: 'Round' }, { value: 'chamfer', label: 'Chamfer' }, { value: 'bevel', label: 'Bevel' }]} />
+      <Slider label={style === 'round' ? 'Radius' : style === 'chamfer' ? 'Chamfer size' : 'On the upper face'} unit="mm" min={0.05} max={3} value={size} onChange={setSize} />
+      {style === 'bevel' && <Slider label="On the lower face" unit="mm" min={0.05} max={3} value={second} onChange={setSecond} />}
+      {style !== 'round' && <Slider label="Edges sharper than" unit="°" digits={0} min={10} max={90} value={angle} onChange={setAngle} />}
+      <Toggle label="Only under the mask" checked={masked} onChange={setMasked} title="Paint with the Mask brush first" />
+      <div className="buttons"><button disabled={busy} onClick={() => void edgeFinish(id, { style, size, second, angle, masked })}>Apply to edges</button></div>
+      <p className="hint">{style === 'round' ? 'Rounds every outer edge and rebuilds the surface with fine triangles.' : 'Cuts a flat along sharp outer edges, exactly. For scans and sculpted shapes use Round.'}</p>
+    </Section>
   )
 }
 

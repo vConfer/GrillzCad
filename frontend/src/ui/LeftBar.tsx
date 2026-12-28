@@ -1,6 +1,6 @@
 import {
   Axis3d, Eraser, FoldVertical, Hand, Maximize2, MousePointer2, Move, Paintbrush, Plus, RotateCw, Ruler,
-  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Expand, Minimize2, Scissors, VenetianMask,
+  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { set, useStore, type Mode } from '../core/store'
@@ -15,6 +15,12 @@ const TOOLS: { mode: Mode; label: string; key: string; icon: Icon }[] = [
   { mode: 'measure', label: 'Measure', key: 'M', icon: Ruler },
   { mode: 'boolean', label: 'Boolean', key: 'B', icon: SquaresSubtract },
   { mode: 'slice', label: 'Slice', key: 'X', icon: Slice },
+  { mode: 'cut', label: 'Cut', key: 'K', icon: Lasso },
+]
+const DENTAL: typeof TOOLS = [
+  { mode: 'teeth', label: 'Teeth', key: 'T', icon: Component },
+  { mode: 'grill', label: 'Grill', key: 'G', icon: Gem },
+  { mode: 'curve', label: 'Curve', key: 'C', icon: Spline },
 ]
 const BRUSH_ICONS: Record<BrushId, Icon> = {
   clay: Layers2, draw: Paintbrush, smooth: Waves, flatten: FoldVertical, inflate: Expand, deflate: Shrink, move: Axis3d,
@@ -23,15 +29,19 @@ const BRUSH_ICONS: Record<BrushId, Icon> = {
 
 export function LeftBar() {
   const mode = useStore((s) => s.mode), brush = useStore((s) => s.brush)
+  const button = ({ mode: m, label, key, icon: I }: (typeof TOOLS)[0]) => (
+    <button key={m} className="tool" aria-pressed={mode === m} onClick={() => set({ mode: m, preview: null })} title={`${label} (${key})`}>
+      <I size={18} /><span>{label}</span>
+    </button>
+  )
   return (
     <nav className="leftbar" aria-label="Tools">
       <button className="tool" onClick={() => set({ dialog: { kind: 'shape' } })} title="Add a shape (A)"><Plus size={18} /><span>Add</span></button>
       <hr />
-      {TOOLS.map(({ mode: m, label, key, icon: I }) => (
-        <button key={m} className="tool" aria-pressed={mode === m} onClick={() => set({ mode: m, preview: null })} title={`${label} (${key})`}>
-          <I size={18} /><span>{label}</span>
-        </button>
-      ))}
+      {TOOLS.map(button)}
+      <hr />
+      <div className="tool-heading">Dental</div>
+      {DENTAL.map(button)}
       <hr />
       <div className="tool-heading">Sculpt</div>
       {BRUSHES.map((b) => {

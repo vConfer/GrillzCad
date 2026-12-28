@@ -6,16 +6,18 @@ import {
 } from 'three'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { newId, transformObjects, worldBox } from '../core/actions'
+import { newId, transformObjects, worldBox, type MeshObject } from '../core/actions'
+import { curvePoints, editCurve, finishLabels, freeLabel, pick as pickTeeth, pickedTeeth, renumbered, splitTooth, teethOf } from '../core/dental'
+import { INNER, labelColor, labelSpots, toothName } from '../core/regions'
 import type { MeshData } from '../core/meshData'
 import {
-  activeMesh, commitStroke, get, isLocked, isVisible, selectedMeshes, set, toast, useStore, type SceneObject,
+  activeMesh, commitStroke, get, isLocked, isVisible, objectById, selectedMeshes, set, toast, useStore, type SceneObject,
 } from '../core/store'
 import { BRUSH_INFO, type BrushId, type BrushSettings } from '../sculpt/brushes'
 import { kernelFor } from '../sculpt/kernels'
 import type { SculptKernel, SymmetryAxes } from '../sculpt/kernel'
 import { CameraController } from './CameraController'
-import { createMaterial } from './material'
+import { createMaterial, setPalette } from './material'
 
 const ACCENT = 0xd9b36c
 const FRAME_BUDGET_MS = 18
@@ -27,6 +29,8 @@ interface Stroke {
   invert: boolean; toLocal: Matrix4; queue: Sample[]; last: Sample; ended: boolean
   /** drag brushes */
   anchor: Vector3; previous: Vector3; normal: Vector3; plane: Plane
+  /** tooth label that is being painted instead of sculpting */
+  paint?: number
 }
 interface Hit { object: SceneObject & { mesh: MeshData }; point: Vector3; normal: Vector3; face: number; distance: number }
 interface Shown { node: Mesh<BufferGeometry, MeshStandardMaterial>; mesh: MeshData }
@@ -50,10 +54,15 @@ export class Viewport {
   private symmetryPlanes: Mesh[] = []
   private slicePlane: Mesh
   private measureLines = new Group()
+  private curveLines = new Group()
+  /** curve point being dragged */
+  private curveDrag: { index: number; points: [number, number, number][] } | null = null
+  /** outline or line being drawn, in canvas pixels */
+  private sketch: { points: [number, number][]; done: boolean } | null = null
   private pendingPoint: Vector3 | null = null
   private hoverPoint: Vector3 | null = null
   private pointers = new Map<number, { x: number; y: number }>()
-  private gesture: { kind: 'orbit' | 'pan' | 'pinch' | 'stroke'; moved: number; startX: number; startY: number; click: boolean } | null = null
+  private gesture: { kind: 'orbit' | 'pan' | 'pinch' | 'stroke' | 'sketch' | 'curve'; moved: number; startX: number; startY: number; click: boolean } | null = null
   private stroke: Stroke | null = null
   private hover: { x: number; y: number; type: string } | null = null
   private cursorStale = false
@@ -107,7 +116,7 @@ export class Viewport {
     this.gizmo = new TransformControls(this.controls.camera, canvas)
     this.gizmo.setSize(0.9)
     this.scene.add(this.pivot)
-    this.overlay.add(this.gizmo.getHelper())
+    this.overlay.add(this.gizmo.getHelper(), this.curveLines)
     this.gizmo.addEventListener('change', () => this.invalidate())
     this.gizmo.addEventListener('objectChange', () => this.dragSelection())
     this.gizmo.addEventListener('mouseDown', () => { this.pivot.updateMatrixWorld(); this.pivotStart.copy(this.pivot.matrixWorld) })
@@ -122,10 +131,14 @@ export class Viewport {
     watch((s) => s.objects, () => { this.syncObjects(); this.syncTools() })
     watch((s) => s.preview, () => { this.syncPreview(); this.syncObjects() })
     for (const pick of [(s: any) => s.selection, (s: any) => s.mode, (s: any) => s.gizmoSpace, (s: any) => s.snap,
-      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes]) {
+      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth]) {
       watch(pick, () => this.syncTools())
     }
     watch((s) => s.measurements, () => this.syncMeasurements())
+    for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.teeth, (s: any) => s.selection]) watch(pick, () => this.syncRegions())
+    for (const pick of [(s: any) => s.curve, (s: any) => s.objects, (s: any) => s.mode]) watch(pick, () => this.syncCurve())
+    watch((s) => s.outline, () => { if (!get().outline && this.sketch?.done) this.sketch = null; this.invalidate() })
+    watch((s) => s.cut.shape, () => { this.sketch = null; this.invalidate() })
 
     const ro = new ResizeObserver(() => this.resize())
     ro.observe(canvas.parentElement!)
@@ -191,7 +204,7 @@ export class Viewport {
 
   /** PNG of the current view without helpers. */
   screenshot(): Promise<Blob | null> {
-    const helpers = [this.grid, this.measureLines, ...this.symmetryPlanes, this.slicePlane]
+    const helpers = [this.grid, this.measureLines, this.curveLines, ...this.symmetryPlanes, this.slicePlane]
     const was = helpers.map((h) => h.visible)
     helpers.forEach((h) => (h.visible = false))
     this.renderer.clear()
@@ -318,7 +331,7 @@ export class Viewport {
     } else if (!usable) this.gizmo.detach()
 
     // ---- selection box
-    this.box.visible = sel.length > 0 && s.mode !== 'sculpt' && !s.preview
+    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut'].includes(s.mode) && !s.preview
     if (this.box.visible) {
       const pts: number[] = []
       for (const o of sel) if (isVisible(s.objects, o)) corners(o.mesh.geometry.boundingBox!, new Matrix4().fromArray(o.matrix), pts)
@@ -345,8 +358,9 @@ export class Viewport {
       this.slicePlane.position.copy(b.center).setComponent(s.slice.axis, s.slice.offset)
       this.slicePlane.scale.setScalar(b.size.length() * 1.05)
     }
+    if (s.mode !== 'cut' && s.mode !== 'teeth') this.sketch = null
     if (s.mode !== 'measure') { this.pendingPoint = this.hoverPoint = null; this.syncMeasurements() }
-    this.canvas.style.cursor = s.mode === 'measure' ? 'crosshair' : 'default'
+    this.canvas.style.cursor = s.mode === 'measure' || s.mode === 'cut' || s.mode === 'curve' || (s.mode === 'teeth' && s.teeth.tool === 'split') ? 'crosshair' : 'default'
     this.cursorStale = true
     this.invalidate()
   }
@@ -471,7 +485,15 @@ export class Viewport {
     if (e.button === 1 || (e.button === 2 && e.shiftKey)) return void start('pan')
     if (e.button === 2 || e.altKey) return void start('orbit')
     if (e.button !== 0) return
-    if (get().mode === 'sculpt' && !get().job && this.startStroke(e)) return void start('stroke')
+    const { mode, teeth, cut } = get()
+    if (mode === 'sculpt' && !get().job && this.startStroke(e)) return void start('stroke')
+    if (mode === 'teeth' && teeth.tool === 'paint' && !get().job && this.startPaint(e)) return void start('stroke')
+    if ((mode === 'teeth' && teeth.tool === 'split') || (mode === 'cut' && cut.shape !== 'polygon')) {
+      this.sketch = { points: [this.local(e)], done: false }
+      set({ outline: null })
+      return void start('sketch')
+    }
+    if (mode === 'curve' && !get().job && this.grabCurve(e)) return void start('curve')
     start('orbit', true)
   }
 
@@ -498,7 +520,9 @@ export class Viewport {
     if (g.kind === 'stroke') {
       for (const c of e.getCoalescedEvents?.() ?? [e]) this.queueSample(c)
       if (!e.getCoalescedEvents?.().length) this.queueSample(e)
-    } else if (g.kind === 'pan') this.controls.pan(dx, dy)
+    } else if (g.kind === 'sketch') this.extendSketch(this.local(e))
+    else if (g.kind === 'curve') this.dragCurve(e)
+    else if (g.kind === 'pan') this.controls.pan(dx, dy)
     else if (!g.click || g.moved > CLICK_PX) this.controls.orbit(dx, dy)
   }
 
@@ -509,7 +533,9 @@ export class Viewport {
     if (g.kind === 'stroke') {
       if (cancelled) this.cancelStroke()
       else if (this.stroke) this.stroke.ended = true
-    } else if (g.click && g.moved <= CLICK_PX && !cancelled) this.click(e)
+    } else if (g.kind === 'sketch') this.finishSketch(cancelled)
+    else if (g.kind === 'curve') this.dropCurve(cancelled || g.moved <= CLICK_PX, e)
+    else if (g.click && g.moved <= CLICK_PX && !cancelled) this.click(e)
     if (this.pointers.size === 0) this.gesture = null
     else if (g.kind === 'pinch') this.gesture = { kind: 'orbit', moved: 99, startX: 0, startY: 0, click: false }
     if (e.pointerType === 'touch') this.hover = null
@@ -517,6 +543,7 @@ export class Viewport {
 
   private click(e: PointerEvent) {
     const { mode, selection, measurements } = get()
+    if (mode === 'cut') return this.polygonPoint(this.local(e))
     const h = this.pick(e.clientX, e.clientY)
     if (mode === 'measure') {
       if (!h) return
@@ -530,8 +557,10 @@ export class Viewport {
       return
     }
     if (get().preview) return
+    if (mode === 'curve' && h) return this.addCurvePoint(h)
+    if (mode === 'teeth' && h && this.pickTooth(h)) return
     const many = e.shiftKey || e.ctrlKey || e.metaKey || mode === 'boolean'
-    if (!h) { if (!many && mode !== 'sculpt') set({ selection: [] }); return }
+    if (!h) { if (!many && ['select', 'translate', 'rotate', 'scale'].includes(mode)) set({ selection: [] }); return }
     const id = h.object.id
     if (!many || mode === 'sculpt') set({ selection: [id] })
     else set({ selection: selection.includes(id) ? selection.filter((x) => x !== id) : [...selection, id] })
@@ -544,7 +573,15 @@ export class Viewport {
       .reduce((a, b) => (b.distanceTo(h.point) < a.distanceTo(h.point) ? b : a))
   }
 
-  cancelPending() { this.pendingPoint = null; this.syncMeasurements() }
+  /** Esc: drop what is being drawn. Returns true when there was something. */
+  cancelPending() {
+    const had = !!this.pendingPoint || !!this.sketch
+    this.pendingPoint = null
+    this.sketch = null
+    if (get().outline) set({ outline: null })
+    this.syncMeasurements()
+    return had
+  }
 
   // ---- sculpting ------------------------------------------------------------------------------
   private startStroke(e: PointerEvent): boolean {
@@ -558,6 +595,7 @@ export class Viewport {
     const toLocal = new Matrix4().fromArray(active.matrix).invert()
     const first = sample(e), kernel = kernelFor(active.mesh)
     kernel.begin(brush)
+    kernel.guard = active.regions?.kind === 'shell' && active.regions.locked ? INNER : 0
     this.stroke = {
       id: active.id, mesh: active.mesh, kernel, brush, settings, symmetry: s.symmetry,
       invert: settings.invert !== (e.ctrlKey || e.metaKey), toLocal, queue: [first], last: first, ended: false,
@@ -610,6 +648,12 @@ export class Viewport {
         center = h.point; normal = h.normal
         s.anchor = h.point
       }
+      if (s.paint !== undefined) {
+        s.kernel.paintLabel(center.clone().applyMatrix4(s.toLocal), normal.clone().transformDirection(s.toLocal), s.settings.radius, s.paint)
+        changed = true
+        if (performance.now() > end) break
+        continue
+      }
       const cam = this.controls
       const view = cam.orthoMode ? cam.forward().negate() : cam.perspective.position.clone().sub(center).normalize()
       s.kernel.dab(s.brush, s.settings, {
@@ -621,18 +665,21 @@ export class Viewport {
       if (performance.now() > end) break
     }
     if (changed) {
-      s.mesh.upload(s.brush === 'mask' ? 'mask' : 'shape')
+      s.mesh.upload(s.paint !== undefined ? 'label' : s.brush === 'mask' ? 'mask' : 'shape')
       this.cursorStale = true
       this.invalidate()
     }
     if (s.ended && !s.queue.length) {
       this.stroke = null
       const r = s.kernel.end()
-      if (r) commitStroke(BRUSH_INFO[s.brush].label, r, (rec, to) => { s.kernel.restore(rec, to); this.invalidate() })
+      if (r && s.paint !== undefined) this.commitPaint(s, r)
+      else if (r) commitStroke(BRUSH_INFO[s.brush].label, r, (rec, to) => { s.kernel.restore(rec, to); this.invalidate() })
     }
   }
 
   private cancelStroke() {
+    this.sketch = null
+    if (this.curveDrag) { this.curveDrag = null; this.syncCurve() }
     const s = this.stroke
     if (!s) return
     this.stroke = null
@@ -647,7 +694,7 @@ export class Viewport {
     this.cursor.visible = false
     const h = this.hover
     const free = h && !(this.gesture && this.gesture.kind !== 'stroke') && !this.gizmo.dragging
-    if (free && s.mode === 'sculpt' && h.type !== 'touch') {
+    if (free && (s.mode === 'sculpt' || (s.mode === 'teeth' && s.teeth.tool === 'paint')) && h.type !== 'touch') {
       const active = activeMesh(s)
       const hit = active && this.pick(h.x, h.y, active.id)
       const drag = this.stroke && BRUSH_INFO[this.stroke.brush].drag
@@ -655,7 +702,7 @@ export class Viewport {
         const p = drag ? this.stroke!.previous : hit!.point, n = drag ? this.stroke!.normal : hit!.normal
         this.cursor.position.copy(p).addScaledVector(n, 0.01)
         this.cursor.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n)
-        this.cursor.scale.setScalar(s.brushes[s.brush].radius)
+        this.cursor.scale.setScalar(s.mode === 'teeth' ? s.teeth.radius : s.brushes[s.brush].radius)
         ;(this.cursor.material as LineBasicMaterial).color.set(isLocked(s.objects, active!) ? 0xe5705f : 0xffffff)
         this.cursor.visible = true
       }
@@ -666,6 +713,305 @@ export class Viewport {
       this.syncMeasurements()
     }
     if (was || this.cursor.visible) this.invalidate()
+  }
+
+  // ---- teeth ------------------------------------------------------------------------------------
+  /** Tint labelled areas: teeth while working on them, the fitting surface of a grill while it can be edited. */
+  private syncRegions() {
+    const s = get(), dental = s.mode === 'teeth' || s.mode === 'grill'
+    for (const o of s.objects) {
+      const node = this.shown.get(o.id)?.node
+      if (!node) continue
+      const entries: number[][] = []
+      if (o.regions?.kind === 'teeth' && (dental || s.mode === 'curve')) {
+        const picked = pickedTeeth(o, s.teeth)
+        for (const t of o.regions.teeth) entries.push([t.label, ...labelColor(t.label), picked.includes(t.label) ? 0.95 : 0.4])
+      } else if (o.regions?.kind === 'shell' && (dental || s.mode === 'sculpt')) {
+        entries.push([INNER, ...(o.regions.locked ? [0.35, 0.55, 0.85] : [0.85, 0.6, 0.3]), 0.75])
+      }
+      setPalette(node.material, entries)
+    }
+    this.invalidate()
+  }
+
+  private labelAt(h: Hit) {
+    const { labels, index } = h.object.mesh
+    const l = [0, 1, 2].map((k) => labels[index[h.face * 3 + k]])
+    return l[0] === l[1] || l[0] === l[2] ? l[0] : l[1] === l[2] ? l[1] : l[0]
+  }
+
+  /** Click on a tooth: pick or unpick it. */
+  private pickTooth(h: Hit) {
+    const { selection } = get(), o = h.object
+    if (selection.length !== 1 || selection[0] !== o.id) set({ selection: [o.id] })
+    if (!teethOf(o)) return true
+    const l = this.labelAt(h), was = pickedTeeth(o)
+    if (l) pickTeeth(o, was.includes(l) ? was.filter((x) => x !== l) : [...was, l])
+    return true
+  }
+
+  private startPaint(e: PointerEvent): boolean {
+    const s = get(), active = activeMesh(s), h = this.pick(e.clientX, e.clientY)
+    if (!h || !active || h.object.id !== active.id || active.regions?.kind === 'shell') return false
+    if (isLocked(s.objects, active)) { toast('info', `'${active.name}' is locked.`); return false }
+    const picked = pickedTeeth(active), gum = s.teeth.paint === 'gum' || e.ctrlKey || e.metaKey
+    let paint = 0
+    if (!gum && s.teeth.paint === 'new') paint = freeLabel(active.mesh.labels)
+    else if (!gum) {
+      // continue the tooth under the pointer when nothing is picked
+      paint = picked.length === 1 ? picked[0] : this.labelAt(h)
+      if (!paint) { toast('info', 'Pick the tooth to extend first, or start the stroke on it.'); return false }
+    }
+    const kernel = kernelFor(active.mesh), first = sample(e)
+    kernel.begin('label')
+    this.stroke = {
+      id: active.id, mesh: active.mesh, kernel, brush: 'mask', settings: { ...s.brushes.mask, radius: s.teeth.radius }, symmetry: [false, false, false],
+      invert: false, toLocal: new Matrix4().fromArray(active.matrix).invert(), queue: [first], last: first, ended: false,
+      anchor: h.point.clone(), previous: h.point.clone(), normal: h.normal, plane: new Plane(), paint,
+    }
+    return true
+  }
+
+  private commitPaint(s: Stroke, r: { vertices: Uint32Array; before: Float32Array; after: Float32Array }) {
+    const o = objectById(s.id) as MeshObject | undefined
+    if (!o?.mesh) return
+    const old = teethOf(o), arch = old?.arch ?? get().teeth.arch, left = new Set(s.mesh.labels)
+    const fresh = s.paint! > 0 && !old?.teeth.some((t) => t.label === s.paint)
+    const teeth = fresh ? renumbered(o, s.mesh.labels, arch) : (old?.teeth ?? []).filter((t) => left.has(t.label))
+    finishLabels(o, 'Paint teeth', r.vertices, r.before, r.after, { kind: 'teeth', arch, teeth }, fresh ? [s.paint!] : undefined)
+    if (fresh) set((x) => ({ teeth: { ...x.teeth, paint: 'tooth' } })) // the next stroke extends the new tooth
+  }
+
+  // ---- shapes drawn on the screen -----------------------------------------------------------------
+  private local(e: PointerEvent): [number, number] {
+    const r = this.canvas.getBoundingClientRect()
+    return [e.clientX - r.left, e.clientY - r.top]
+  }
+
+  private extendSketch(p: [number, number]) {
+    const s = this.sketch, { mode, cut } = get()
+    if (!s) return
+    const a = s.points[0]
+    if (mode === 'teeth') s.points = [a, p]
+    else if (cut.shape === 'rectangle') s.points = [a, [p[0], a[1]], p, [a[0], p[1]]]
+    else if (cut.shape === 'ellipse') {
+      const cx = (a[0] + p[0]) / 2, cy = (a[1] + p[1]) / 2, rx = Math.abs(p[0] - a[0]) / 2, ry = Math.abs(p[1] - a[1]) / 2
+      // the first point stays the corner of the box around the ellipse
+      s.points = [a, ...Array.from({ length: 96 }, (_, i): [number, number] =>
+        [cx + rx * Math.cos((i * Math.PI) / 48), cy + ry * Math.sin((i * Math.PI) / 48)])]
+    } else {
+      const q = s.points[s.points.length - 1]
+      if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 2) s.points.push(p)
+    }
+    this.invalidate()
+  }
+
+  private finishSketch(cancelled: boolean) {
+    const s = this.sketch, { mode, cut } = get()
+    this.invalidate()
+    if (!s || cancelled) { this.sketch = null; return }
+    if (mode === 'teeth') { this.sketch = null; this.split(s.points); return }
+    if (cut.shape === 'ellipse') s.points = s.points.slice(1)
+    this.closeOutline()
+  }
+
+  /** Polygon: every click adds a corner; the first corner closes it. */
+  private polygonPoint(p: [number, number]) {
+    if (get().cut.shape !== 'polygon') return
+    if (!this.sketch || this.sketch.done) { this.sketch = { points: [], done: false }; set({ outline: null }) }
+    const s = this.sketch
+    if (s.points.length > 2 && Math.hypot(p[0] - s.points[0][0], p[1] - s.points[0][1]) < 12) return this.closeOutline()
+    s.points.push(p)
+    this.invalidate()
+  }
+
+  /** Finish the outline and remember it in world space, so the camera may move before the cut. */
+  closeOutline() {
+    const s = this.sketch
+    if (!s || s.done) return
+    const xs = s.points.map((p) => p[0]), ys = s.points.map((p) => p[1])
+    if (s.points.length < 3 || Math.max(...xs) - Math.min(...xs) < 4 || Math.max(...ys) - Math.min(...ys) < 4) {
+      this.sketch = null
+      this.invalidate()
+      return
+    }
+    s.done = true
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight
+    const points = s.points.map((p): [number, number] => [(p[0] / w) * 2 - 1, 1 - (p[1] / h) * 2])
+    const cam = this.controls.camera, box = this.visibleBox(), c = box.getCenter(new Vector3()), r = box.getSize(new Vector3()).length() / 2 + 1
+    const f = this.controls.forward(), eye = cam.getWorldPosition(new Vector3()), d = c.clone().sub(eye).dot(f)
+    const ortho = this.controls.orthoMode
+    const plane = (depth: number) => {
+      const at = (x: number, y: number) => {
+        const p = new Vector3(x, y, 0.5).unproject(cam)
+        if (ortho) return p.addScaledVector(f, depth - p.clone().sub(eye).dot(f))
+        const dir = p.sub(eye)
+        return eye.clone().addScaledVector(dir, depth / dir.dot(f))
+      }
+      const o = at(0, 0)
+      return [...o.toArray(), ...at(1, 0).sub(o).toArray(), ...at(0, 1).sub(o).toArray()]
+    }
+    set({ outline: { points, near: plane(ortho ? d - r : Math.max(0.5, d - r)), far: plane(d + r) } })
+  }
+
+  private split(points: [number, number][]) {
+    const o = activeMesh() as MeshObject | null
+    if (points.length < 2 || !o || !teethOf(o)) { if (!teethOf(o)) toast('info', 'Find or paint the teeth first.'); return }
+    const r = this.canvas.getBoundingClientRect(), [a, b] = points
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 8) return
+    // the tooth that the line crosses most
+    const votes = new Map<number, number>()
+    let first: Hit | null = null
+    for (let i = 0; i <= 40; i++) {
+      const h = this.pick(r.left + a[0] + ((b[0] - a[0]) * i) / 40, r.top + a[1] + ((b[1] - a[1]) * i) / 40, o.id)
+      const l = h && this.labelAt(h)
+      if (l) { votes.set(l, (votes.get(l) ?? 0) + 1); first ??= h }
+    }
+    const best = [...votes].sort((x, y) => y[1] - x[1])[0]
+    if (!best || !first) return toast('info', 'Draw the line across a coloured tooth.')
+    const r1 = this.rayAt(r.left + a[0], r.top + a[1]).clone(), r2 = this.rayAt(r.left + b[0], r.top + b[1]).clone()
+    const n = r2.at(100, new Vector3()).sub(r1.origin).cross(r1.direction).normalize()
+    splitTooth(o, r1.origin, n, best[0])
+  }
+
+  /** Outline or line on the screen in pixels, for the drawing on top of the view. */
+  sketchPoints(): { points: [number, number][]; closed: boolean } | null {
+    const { outline } = get()
+    if (outline && this.sketch?.done !== false) {
+      // drawn halfway through the cut, so it stays in place when the camera moves
+      const w = this.canvas.clientWidth, h = this.canvas.clientHeight, m = outline.near.map((x, i) => (x + outline.far[i]) / 2)
+      return { closed: true, points: outline.points.map(([x, y]) => {
+        const p = new Vector3(m[0] + x * m[3] + y * m[6], m[1] + x * m[4] + y * m[7], m[2] + x * m[5] + y * m[8]).project(this.controls.camera)
+        return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h] as [number, number]
+      }) }
+    }
+    if (!this.sketch) return null
+    const { mode, cut } = get()
+    return { points: mode === 'cut' && cut.shape === 'ellipse' ? this.sketch.points.slice(1) : this.sketch.points,
+      closed: mode === 'cut' && (cut.shape === 'rectangle' || cut.shape === 'ellipse') }
+  }
+
+  // ---- curve on a surface ------------------------------------------------------------------------------
+  private curveMatrix() {
+    const c = get().curve, o = c && objectById(c.object)
+    return c && o?.mesh ? { c, o: o as MeshObject, m: new Matrix4().fromArray(o.matrix) } : null
+  }
+  private screen(p: Vector3): [number, number] {
+    const q = p.clone().project(this.controls.camera)
+    return [((q.x + 1) / 2) * this.canvas.clientWidth, ((1 - q.y) / 2) * this.canvas.clientHeight]
+  }
+  /** Index of the control point under the pointer. */
+  private curvePointAt(e: PointerEvent) {
+    const k = this.curveMatrix()
+    if (!k) return -1
+    const [x, y] = this.local(e), reach = e.pointerType === 'touch' ? 22 : 11, eye = this.rayAt(e.clientX, e.clientY).origin.clone()
+    let best = -1, near = Infinity
+    k.c.points.forEach((p, i) => {
+      const w = new Vector3(...p).applyMatrix4(k.m), [a, b] = this.screen(w)
+      if (Math.hypot(a - x, b - y) < reach && w.distanceTo(eye) < near) { near = w.distanceTo(eye); best = i }
+    })
+    return best
+  }
+  private grabCurve(e: PointerEvent) {
+    const i = this.curvePointAt(e), c = get().curve
+    if (i < 0 || !c) return false
+    this.curveDrag = { index: i, points: c.points.map((p) => [...p]) }
+    return true
+  }
+  private dragCurve(e: PointerEvent) {
+    const d = this.curveDrag, k = this.curveMatrix()
+    const h = d && k && this.pick(e.clientX, e.clientY, k.o.id)
+    if (!d || !k || !h) return
+    d.points[d.index] = h.point.applyMatrix4(k.m.clone().invert()).toArray()
+    this.syncCurve()
+  }
+  private dropCurve(still: boolean, e: PointerEvent) {
+    const d = this.curveDrag, c = get().curve
+    this.curveDrag = null
+    if (!d || !c) return
+    if (!still) return editCurve('Move curve point', { ...c, points: d.points })
+    this.syncCurve()
+    // a click on the first point closes the curve; Alt or Shift removes a point
+    if (e.shiftKey) editCurve('Remove curve point', c.points.length > 1 ? { ...c, closed: c.closed && c.points.length > 3, points: c.points.filter((_, i) => i !== d.index) } : null)
+    else if (d.index === 0 && !c.closed && c.points.length > 2) editCurve('Close curve', { ...c, closed: true })
+  }
+  private addCurvePoint(h: Hit) {
+    const k = this.curveMatrix(), o = h.object
+    const p = h.point.clone().applyMatrix4(new Matrix4().fromArray(o.matrix).invert()).toArray()
+    if (!k || k.o.id !== o.id) {
+      set({ selection: [o.id] })
+      return editCurve('Start curve', { object: o.id, points: [p], closed: false })
+    }
+    const c = k.c
+    // near the line: insert there; elsewhere: continue the open curve
+    if (c.points.length > 1) {
+      const line = curvePoints(o.mesh, c, 0.4), reach = this.controls.mmPerPixel(h.point) * 10
+      let best = Infinity, at = 0
+      for (let i = 0; i < line.length; i += 3) {
+        const d = Math.hypot(line[i] - p[0], line[i + 1] - p[1], line[i + 2] - p[2])
+        if (d < best) { best = d; at = i }
+      }
+      if (best < reach) {
+        // which control points lie before that place on the line
+        const index = c.points.map((q) => {
+          let b = Infinity, j = 0
+          for (let i = 0; i < line.length; i += 3) { const d = Math.hypot(line[i] - q[0], line[i + 1] - q[1], line[i + 2] - q[2]); if (d < b) { b = d; j = i } }
+          return j
+        })
+        let n = index.findIndex((j, i) => i > 0 && j > at)
+        if (n < 0) n = c.points.length - (c.closed ? 0 : 1)
+        return editCurve('Insert curve point', { ...c, points: [...c.points.slice(0, n), p, ...c.points.slice(n)] })
+      }
+      if (c.closed) return toast('info', 'The curve is closed. Click on the line to add a point, or clear it to start again.')
+    }
+    editCurve('Add curve point', { ...c, points: [...c.points, p] })
+  }
+  private syncCurve() {
+    for (const c of [...this.curveLines.children] as (LineLoop | Points)[]) {
+      c.removeFromParent()
+      c.geometry.dispose()
+      ;(c.material as LineBasicMaterial).dispose()
+    }
+    this.invalidate()
+    const k = this.curveMatrix()
+    if (!k || get().mode !== 'curve') return
+    const c = this.curveDrag ? { ...k.c, points: this.curveDrag.points } : k.c
+    const g = (a: Float32Array) => new BufferGeometry().setAttribute('position', new BufferAttribute(a, 3))
+    if (c.points.length > 1) {
+      const line = curvePoints(k.o.mesh, c), seg: number[] = []
+      for (let i = 0; i < line.length; i += 3) {
+        const j = i + 3 < line.length ? i + 3 : c.closed ? 0 : -1
+        if (j >= 0) seg.push(line[i], line[i + 1], line[i + 2], line[j], line[j + 1], line[j + 2])
+      }
+      const l = new LineSegments(g(new Float32Array(seg)), new LineBasicMaterial({ color: ACCENT, depthTest: false, transparent: true }))
+      this.curveLines.add(l)
+    }
+    const dots = (points: [number, number, number][], color: number, size: number) => {
+      const p = new Points(g(new Float32Array(points.flat())), new PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false, transparent: true }))
+      p.renderOrder = 11
+      this.curveLines.add(p)
+    }
+    dots(c.points, 0xffffff, 8)
+    dots([c.points[0]], c.closed ? 0xffffff : ACCENT, 11)
+    for (const x of this.curveLines.children) { x.matrixAutoUpdate = false; x.matrix.copy(k.m); x.matrixWorldNeedsUpdate = true; x.frustumCulled = false }
+  }
+
+  /** Tooth numbers in pixels, for the teeth that face the camera. */
+  toothLabels(): { x: number; y: number; text: string; picked: boolean }[] {
+    const s = get(), o = activeMesh(s), r = teethOf(o)
+    if (!o || !r || !(s.mode === 'teeth' || s.mode === 'grill') || !this.shown.get(o.id)?.node.visible) return []
+    const m = new Matrix4().fromArray(o.matrix), picked = pickedTeeth(o, s.teeth), forward = this.controls.forward()
+    return labelSpots(o.mesh).flatMap((spot) => {
+      const t = r.teeth.find((x) => x.label === spot.label)
+      if (!t) return []
+      const n = new Vector3(...spot.normal).transformDirection(m)
+      if (n.dot(forward) > 0.35) return []
+      const at = new Vector3(...spot.center).applyMatrix4(m), [x, y] = this.screen(at)
+      const rect = this.canvas.getBoundingClientRect(), ray = this.rayAt(rect.left + x, rect.top + y).clone()
+      const far = at.distanceTo(ray.origin), hit = this.cast(o.mesh, ray.applyMatrix4(m.clone().invert()))
+      if (hit && far - hit.point.applyMatrix4(m).distanceTo(this.raycaster.ray.origin) > 8) return [] // behind another tooth
+      return [{ x, y, text: toothName(t.fdi, s.teeth.numbering), picked: picked.includes(t.label) }]
+    })
   }
 
   // ---- measurements -----------------------------------------------------------------------------

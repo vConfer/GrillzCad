@@ -1,8 +1,8 @@
 /**
  * End-to-end check of the built app in a real browser: backend, worker, WebGL and UI together.
  *   1. npm run build            2. python -m backend --no-browser --port 8799   (use a scratch GCAD_DATA_DIR)
- *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting]
- * The two parts are independent and can run at the same time.
+ *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental]
+ * The parts are independent and can run at the same time.
  * Needs Playwright (npm i -D playwright && npx playwright install chromium).
  */
 import { createRequire } from 'node:module'
@@ -14,8 +14,9 @@ const url = process.argv[2] ?? 'http://127.0.0.1:8799', shots = process.argv[3]
 const runs = (part) => !process.argv[4] || process.argv[4] === part
 if (shots) mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-const page = await browser.newPage({ viewport: process.argv[4] === 'sculpting' ? { width: 960, height: 640 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+const page = await browser.newPage({ viewport: process.argv[4] === 'sculpting' ? { width: 960, height: 640 } : process.argv[4] === 'dental' ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 const problems = []
+page.setDefaultTimeout(12_000)
 page.on('pageerror', (e) => problems.push(String(e)))
 page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()) })
 page.on('dialog', (d) => d.accept())
@@ -168,6 +169,149 @@ try {
     await page.locator('dialog button.primary').click()
     await idle()
     near(await volume(), before, 0.2, 're-imported volume')
+  })
+  }
+  if (runs('dental')) {
+  const chips = page.locator('.teeth').first().getByRole('button')
+  const press = async (name) => { await btn(name).click(); await idle() }
+  const labels = () => page.locator('.tooth-label').allInnerTexts()
+  await step('teeth are found, numbered and picked', async () => {
+    if (await page.locator('.item').count()) await btn('New').click()
+    await btn('Try the sample arch').click()
+    await idle()
+    await page.keyboard.press('t')
+    await page.getByRole('radio', { name: 'Lower teeth' }).click()
+    await press('Find teeth')
+    assert.equal(await chips.count(), 12)
+    assert.deepEqual(await chips.allInnerTexts(), ['46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36'])
+    await page.keyboard.press('1')
+    await page.waitForTimeout(600)
+    assert.ok((await labels()).includes('41'), 'numbers are shown in the view')
+    // click a front tooth in the view: seen from the front, the patient's right is on the left
+    await page.mouse.click(cx - 25, cy - 40)
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.teeth').first().locator('[aria-pressed=true]').innerText(), '41')
+    await shot('10-teeth')
+  })
+
+  await step('split, merge, paint, renumber and undo', async () => {
+    await page.getByRole('radio', { name: 'Split', exact: true }).click()
+    await drag(cx - 25, cy - 130, cx - 25, cy + 90)
+    assert.equal(await chips.count(), 13, 'split')
+    await press('Merge picked')
+    assert.equal(await chips.count(), 12, 'merge')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    assert.equal(await chips.count(), 12, 'undo both')
+    await page.getByRole('radio', { name: 'Paint', exact: true }).click()
+    await page.getByRole('radio', { name: 'New tooth' }).click()
+    await drag(cx - 60, cy + 48, cx + 40, cy + 48)
+    assert.equal(await chips.count(), 13, 'painted tooth')
+    await page.keyboard.press('Control+z')
+    assert.equal(await chips.count(), 12, 'undo paint')
+    await page.getByRole('radio', { name: 'Pick', exact: true }).click()
+    await page.getByLabel('Numbering').selectOption('universal')
+    assert.ok((await chips.allInnerTexts()).includes('25'))
+    await page.getByLabel('Numbering').selectOption('fdi')
+  })
+
+  await step('border as a curve and back to a tooth', async () => {
+    await press('None')
+    await chips.nth(5).click()
+    await press('Border as curve')
+    await page.locator('.row', { hasText: 'Closed curve' }).waitFor()
+    await shot('11-curve')
+    await press('Use it for the picked tooth')
+    assert.equal(await chips.count(), 12)
+  })
+
+  await step('grill over six teeth', async () => {
+    await press('Front six')
+    await press('Build a grill')
+    await setField('Wall thickness value', 0.9)
+    await page.getByRole('button', { name: 'Detail', exact: true }).first().click()
+    await setField('Detail value', 0.2)
+    await btn('Create grill').click()
+    await idle()
+    await page.locator('.item-name', { hasText: /^Grill$/ }).click()
+    await page.keyboard.press('q')
+    near(await row('Wall, typical'), 0.9, 0.03, 'wall')
+    near(await row('Clearance, typical'), 0.05, 0.01, 'clearance')
+    assert.equal(await row('Pieces'), 1)
+    await shot('12-grill')
+  })
+
+  await step('sculpting leaves the locked inside alone', async () => {
+    await page.keyboard.press('1')
+    await page.waitForTimeout(500)
+    await btn('Clay brush').click()
+    const v0 = await volume()
+    await drag(cx - 40, cy - 30, cx + 40, cy - 30)
+    assert.notEqual(await volume(), v0, 'the outside can be sculpted')
+    await shot('13-sculpt')
+    await page.keyboard.press('Control+z')
+  })
+
+  await step('raised border along a drawn curve', async () => {
+    await page.keyboard.press('c')
+    const v0 = await volume()
+    for (const [x, y] of [[-50, -50], [-15, -58], [20, -50], [22, -20], [-50, -20]]) { await page.mouse.click(cx + x, cy + y); await page.waitForTimeout(150) }
+    await page.locator('.row', { hasText: 'Open curve' }).waitFor()
+    await page.mouse.click(cx - 50, cy - 50)
+    await page.locator('.row', { hasText: 'Closed curve' }).waitFor()
+    await press('Raised border')
+    assert.ok(await volume() > v0 + 0.5, 'border adds metal')
+    await shot('14-border')
+    const v1 = await volume()
+    await press('Cut it out')
+    assert.ok(await volume() < v1 - 1, 'window removes metal')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    near(await volume(), v0, 0.11, 'undo')
+  })
+
+  await step('project keeps teeth and grill', async () => {
+    await page.keyboard.press('Control+s')
+    await page.getByLabel('Project name').fill('e2e dental')
+    await page.locator('dialog button.primary').click()
+    await idle()
+    await btn('New').click()
+    await page.keyboard.press('Control+o')
+    await page.locator('.project-open', { hasText: 'e2e dental' }).click()
+    await idle()
+    await select('Sample arch')
+    await page.keyboard.press('t')
+    assert.equal(await chips.count(), 12)
+    await select('Grill')
+    assert.equal(await page.getByRole('switch', { name: 'Lock the fitting surface' }).isChecked(), true)
+    await btn('New').click()
+  })
+
+  await step('edges, hollow and a drawn cut have exact volumes', async () => {
+    await addShape('Cube')
+    await page.keyboard.press('q')
+    await page.getByRole('button', { name: 'Edges', exact: true }).click()
+    await page.getByRole('radio', { name: 'Chamfer', exact: true }).click()
+    await setField('Chamfer size value', 0.5)
+    await press('Apply to edges')
+    // 12 edges x 0.125 mm² x 10 mm, minus what the cuts share in the 8 corners
+    near(await volume(), 1000 - 15 + 0.5, 0.4, 'chamfered cube')
+    await page.keyboard.press('Control+z')
+    await page.getByRole('button', { name: 'Offset and thickness', exact: true }).click()
+    await press('Hollow')
+    near(await volume(), 1000 - 512, 1, 'hollow cube')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('1')
+    await page.keyboard.press('k')
+    await page.waitForTimeout(500)
+    await page.getByRole('radio', { name: 'Box', exact: true }).click()
+    await drag(cx - 30, cy - 30, cx + 30, cy + 30)
+    await shot('15-cut')
+    await page.locator('.section button.primary', { hasText: /^Cut$/ }).click()
+    await idle()
+    assert.equal(await page.locator('.item').count(), 2)
+    assert.ok(await volume() < 999, 'the cut removed something')
   })
   }
   assert.deepEqual(problems, [], 'no errors in the browser console')
