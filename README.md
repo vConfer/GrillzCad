@@ -1,6 +1,96 @@
-# GrillzCad
+# Grand Couer CAD
 
-Python tools that turn a teeth scan into a grill with set diamonds.
+A 3D CAD and sculpting app for custom dental grillz. It runs on your own computer, in the browser, without accounts, subscriptions or cloud services.
+
+**Status: Phase 1 of 5.** Importing, sculpting, booleans, measuring, repair and checked export work. Tooth segmentation, automatic grill shells, fitting analysis and in-app stone setting come in later phases; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
+
+## Install and start on Windows
+
+You need [Python 3.12](https://www.python.org/downloads/) (3.13 also works) and, unless you have a copy with the interface already built, [Node.js 22](https://nodejs.org/) or newer. Git is not needed: use **Code > Download ZIP** on GitHub and unpack it.
+
+**Easy way:** double-click `Start Grand Couer CAD.bat`. The first start installs everything it needs.
+
+**PowerShell:** open the unpacked folder in PowerShell and run
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd frontend
+npm.cmd ci
+npm.cmd run build
+cd ..
+.\.venv\Scripts\python.exe -m backend
+```
+
+The app opens at <http://127.0.0.1:8787>. Next time only the last line is needed. Skip the three `npm` steps if `frontend\dist` already exists. With Python 3.13, write `py -3.13` in the first line. Use `--port 8800` if the port is taken.
+
+macOS and Linux: the same commands with `python3 -m venv .venv` and `.venv/bin/python`.
+
+A graphics card with WebGL 2 is needed, which every laptop of the last ten years has. If a large scan feels slow, choose **View > Quality > Fast**, or reduce the triangles under **Resolution**.
+
+## First steps
+
+1. **Import** an STL, OBJ, PLY, GLB or GLTF, or drop it on the window. Confirm the unit: STL files do not store one.
+2. Turn on *Lay the arch flat* for scans. The app expects the biting edge up (Y) and the front teeth forward (Z).
+3. Pick a **brush** and drag on the model. Drag beside the model to orbit. `Shift` smooths, `Ctrl` inverts, `[` and `]` change the size.
+4. For **Booleans**, select the base first, then the tool. The gold preview changes nothing until you press Apply.
+5. **Export** checks every object for holes, non-manifold edges and self-intersections before it writes the file.
+
+Press `?` for all shortcuts. Projects are saved in `GrandCouerCAD\projects` in your user folder (`GCAD_DATA_DIR` changes that), and a recovery copy is written every 30 seconds while there are unsaved changes.
+
+Good to know:
+
+- Booleans need closed solids. An intraoral scan is an open surface, so close it with *Check and repair* or *Voxel remesh* first.
+- Sculpting moves existing points; it does not add any. The app tells you when the mesh is too coarse for the brush and offers to remesh.
+- *Protect the back side* is on by default, so sculpting the outside of a thin grill leaves the inside alone. Paint a **Mask** for complete protection.
+- The checks cover the mesh. They do not guarantee that a cast piece fits; test fitting is still necessary.
+
+## How it is built
+
+```
+frontend/            React, TypeScript, Three.js
+  src/core/            store and undo history, actions, backend client, mesh data
+  src/sculpt/          sculpting kernel and brushes (no UI code, tested on its own)
+  src/viewport/        3D view, camera, pointer and pen input
+  src/workers/         Web Worker that builds the BVH and adjacency
+  src/ui/              panels, dialogs, shortcuts
+  e2e.mjs              browser test of the whole app
+backend/             Python, FastAPI
+  main.py, jobs.py     HTTP API; one worker process that can be cancelled
+  protocol.py          binary mesh format, also used for .gcad project files
+  geometry/            topology, repair, distance fields, booleans (Manifold), checks
+  ops/                 the operations the interface can call
+engine/, editor/     earlier stone setting engine and stone editor
+```
+
+**Who does what.** The frontend owns the scene. Sculpting, transforms and undo run in the browser, because they must respond within a frame. Everything heavier is a job: the frontend posts the raw vertex and index arrays to `POST /api/jobs/<operation>`, polls `GET /api/jobs/<id>` for progress, and fetches the new mesh from `/result`. `DELETE` cancels by ending the worker process, so it stops at once even inside native code. The backend keeps no scene, so a crash there cannot damage your design.
+
+**Adding a tool.** Write a function with `@op("name")` in a module in `backend/ops`, list the module in `backend/ops/__init__.py`, and call it from `frontend/src/core/actions.ts`. Brushes are a `case` in `sculpt/kernel.ts` and an entry in `sculpt/brushes.ts`.
+
+**Security.** The server only listens on 127.0.0.1 and refuses requests from other web pages.
+
+## Development
+
+In VS Code, open the folder and use two terminals:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend --dev      # API on port 8787
+cd frontend; npm.cmd run dev                        # interface with live reload on http://localhost:5173
+```
+
+Tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest backend/tests tests
+cd frontend; npm.cmd test; npm.cmd run build
+```
+
+`frontend/e2e.mjs` drives the built app in a real browser; its header explains how to run it.
+
+# Stone setting tools
+
+These command line tools and the separate stone editor turn a teeth scan into a grill with set diamonds. They move into the main app in Phase 4.
 
 ## Diamond setting engine (v1)
 

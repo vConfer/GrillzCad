@@ -1,0 +1,193 @@
+import { create } from 'zustand'
+import { subscribeWithSelector } from 'zustand/middleware'
+import { BRUSHES, brushDefaults, type BrushId, type BrushSettings } from '../sculpt/brushes'
+import type { StrokeRecord, SymmetryAxes } from '../sculpt/kernel'
+import type { ExportReport, MeshReport } from './api'
+import type { MaterialId } from './materials'
+import type { MeshData } from './meshData'
+
+export interface SceneObject {
+  id: string
+  name: string
+  type: 'mesh' | 'group'
+  parent: string | null
+  visible: boolean
+  locked: boolean
+  /** column-major world matrix; rotation and translation only, scale is baked into the mesh */
+  matrix: number[]
+  material: MaterialId
+  flat: boolean
+  mesh: MeshData | null
+}
+
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean'
+export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
+
+export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number] }
+export interface Preview { meshes: MeshData[]; matrix: number[]; hidden: string[]; key: string; volumeBefore: number | null }
+export interface Toast { id: number; kind: 'info' | 'error' | 'ok'; text: string; actions?: { label: string; run: () => void }[] }
+export interface JobState { label: string; progress: number; message: string; cancel: (() => void) | null }
+
+export interface PendingImport {
+  file: string
+  ext: string
+  parts: { report: MeshReport; positions: Float32Array; index: Uint32Array }[]
+}
+export type Dialog =
+  | { kind: 'import'; data: PendingImport }
+  | { kind: 'export' }
+  | { kind: 'exportResult'; file: string; bytes: Uint8Array<ArrayBuffer>; ok: boolean; parts: ExportReport[]; size: number[] }
+  | { kind: 'open' }
+  | { kind: 'saveAs' }
+  | { kind: 'shape' }
+  | { kind: 'shortcuts' }
+
+export interface ViewSettings {
+  projection: 'perspective' | 'orthographic'
+  grid: boolean
+  wireframe: boolean
+  quality: number            // render scale, relative to the screen
+  exposure: number
+  environment: number
+  keyLight: number
+  lightYaw: number           // degrees, relative to the camera
+  lightPitch: number
+  background: string
+}
+export const DEFAULT_VIEW: ViewSettings = {
+  projection: 'perspective', grid: true, wireframe: false, quality: 1, exposure: 1, environment: 0.42, keyLight: 1.5,
+  lightYaw: -50, lightPitch: 42, background: '#2a2d32',
+}
+
+interface HistoryEntry { label: string; bytes: number; undo: () => void; redo: () => void }
+
+interface State {
+  objects: SceneObject[]
+  selection: string[]
+  mode: Mode
+  brush: BrushId
+  brushes: Record<BrushId, BrushSettings>
+  symmetry: SymmetryAxes
+  gizmoSpace: 'world' | 'local'
+  snap: boolean
+  view: ViewSettings
+  slice: { axis: 0 | 1 | 2; offset: number; keep: 'both' | 'above' | 'below' }
+  boolean: { kind: BooleanKind; keep: boolean; live: boolean }
+  measurements: Measurement[]
+  measureSnap: boolean
+  preview: Preview | null
+  /** rigid transform given to the first import, so that later files from the same scan line up */
+  placement: number[] | null
+  projectName: string | null
+  /** increases with every change to the design */
+  revision: number
+  savedRevision: number
+  job: JobState | null
+  toasts: Toast[]
+  dialog: Dialog | null
+  panels: { right: boolean; left: boolean }
+  history: { past: HistoryEntry[]; future: HistoryEntry[] }
+}
+
+const VIEW_KEY = 'gcad.view'
+function loadView(): ViewSettings {
+  try { return { ...DEFAULT_VIEW, ...JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') } } catch { return DEFAULT_VIEW }
+}
+
+export const useStore = create<State>()(subscribeWithSelector((): State => ({
+  objects: [], selection: [], mode: 'select', brush: 'clay',
+  brushes: Object.fromEntries(BRUSHES.map((b) => [b, brushDefaults(b)])) as Record<BrushId, BrushSettings>,
+  symmetry: [false, false, false], gizmoSpace: 'world', snap: false, view: loadView(),
+  slice: { axis: 1, offset: 0, keep: 'both' }, boolean: { kind: 'subtract', keep: true, live: true },
+  measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
+  job: null, toasts: [], dialog: null, panels: { right: true, left: true }, history: { past: [], future: [] },
+})))
+
+export const get = useStore.getState
+export const set = useStore.setState
+
+export function setView(v: Partial<ViewSettings>) {
+  set((s) => ({ view: { ...s.view, ...v } }))
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify(get().view)) } catch { /* private mode */ }
+}
+export const setBrush = (v: Partial<BrushSettings>) =>
+  set((s) => ({ brushes: { ...s.brushes, [s.brush]: { ...s.brushes[s.brush], ...v } } }))
+
+// ---- lookups ------------------------------------------------------------------
+export const objectById = (id: string) => get().objects.find((o) => o.id === id)
+const descendants = (objects: SceneObject[], id: string): SceneObject[] =>
+  objects.filter((o) => o.parent === id).flatMap((o) => [o, ...descendants(objects, o.id)])
+
+/** Selected meshes in the order they were selected; a group stands for its contents. */
+export function selectedMeshes(s: Pick<State, 'objects' | 'selection'> = get()): (SceneObject & { mesh: MeshData })[] {
+  const out = new Map<string, SceneObject & { mesh: MeshData }>()
+  for (const id of s.selection) {
+    const o = s.objects.find((x) => x.id === id)
+    if (!o) continue
+    for (const m of o.type === 'group' ? descendants(s.objects, id) : [o]) if (m.mesh) out.set(m.id, m as SceneObject & { mesh: MeshData })
+  }
+  return [...out.values()]
+}
+export function chain(objects: SceneObject[], o: SceneObject): SceneObject[] {
+  const p = o.parent && objects.find((x) => x.id === o.parent)
+  return p ? [o, ...chain(objects, p)] : [o]
+}
+export const isVisible = (objects: SceneObject[], o: SceneObject) => chain(objects, o).every((x) => x.visible)
+export const isLocked = (objects: SceneObject[], o: SceneObject) => chain(objects, o).some((x) => x.locked)
+/** The object that sculpting works on. */
+export const activeMesh = (s: Pick<State, 'objects' | 'selection'> = get()) => selectedMeshes(s).at(-1) ?? null
+
+// ---- history ------------------------------------------------------------------
+const MAX_STEPS = 200
+const MAX_BYTES = 700e6
+
+function push(e: HistoryEntry) {
+  set((s) => {
+    const past = [...s.history.past, e]
+    let bytes = past.reduce((a, b) => a + b.bytes, 0)
+    while (past.length > 1 && (past.length > MAX_STEPS || bytes > MAX_BYTES)) bytes -= past.shift()!.bytes
+    return { history: { past, future: [] }, revision: s.revision + 1 }
+  })
+}
+
+/** Change the object list as one undoable step. Meshes are shared between the two versions. */
+export function commit(label: string, change: (o: SceneObject[]) => SceneObject[], selection?: string[]) {
+  const before = { objects: get().objects, selection: get().selection }
+  const objects = change(before.objects)
+  const after = { objects, selection: (selection ?? before.selection).filter((id) => objects.some((o) => o.id === id)) }
+  const kept = new Set(after.objects.map((o) => o.mesh))
+  const bytes = before.objects.reduce((a, o) => a + (o.mesh && !kept.has(o.mesh) ? o.mesh.bytes : 0), 0)
+  set({ ...after, preview: null })
+  push({ label, bytes, undo: () => set({ ...before, preview: null }), redo: () => set({ ...after, preview: null }) })
+}
+
+export function commitStroke(label: string, record: StrokeRecord, restore: (r: StrokeRecord, to: 'before' | 'after') => void) {
+  push({
+    label, bytes: record.vertices.byteLength + record.before.byteLength * 2,
+    undo: () => restore(record, 'before'), redo: () => restore(record, 'after'),
+  })
+}
+
+export function undo() {
+  const { past, future } = get().history
+  const e = past.at(-1)
+  if (!e || get().job) return
+  e.undo()
+  set((s) => ({ history: { past: past.slice(0, -1), future: [e, ...future] }, revision: s.revision + 1 }))
+}
+export function redo() {
+  const { past, future } = get().history
+  const e = future[0]
+  if (!e || get().job) return
+  e.redo()
+  set((s) => ({ history: { past: [...past, e], future: future.slice(1) }, revision: s.revision + 1 }))
+}
+
+// ---- messages -----------------------------------------------------------------
+let toastId = 1
+export function toast(kind: Toast['kind'], text: string, actions?: Toast['actions']) {
+  const id = toastId++
+  set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text, actions }] }))
+  if (kind !== 'error') setTimeout(() => closeToast(id), actions ? 12000 : 4500)
+}
+export const closeToast = (id: number) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))

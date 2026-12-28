@@ -6,3 +6,6 @@ rtree
 manifold3d
 scikit-image
 fast-simplification
+
+fastapi>=0.115
+uvicorn>=0.30

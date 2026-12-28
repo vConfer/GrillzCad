@@ -22,8 +22,11 @@ def compact(v, f):
 def weld(v, f, tolerance=0.0):
     """Merge identical vertices; with a tolerance (mm) also merge vertices closer than that."""
     v = np.asarray(v, np.float32) + 0.0  # + 0.0 turns -0.0 into 0.0
-    raw = np.ascontiguousarray(v).view([("", v.dtype)] * 3).reshape(-1)
-    _, first, inv = np.unique(raw, return_index=True, return_inverse=True)
+    # exact comparison of the 3 x 32 bits, as two rounds of 64-bit integers (fast to sort)
+    bits = np.ascontiguousarray(v).view(np.uint32).astype(np.uint64)
+    _, xy = np.unique(bits[:, 0] << np.uint64(32) | bits[:, 1], return_inverse=True)
+    _, first, inv = np.unique(xy.reshape(-1).astype(np.uint64) << np.uint64(32) | bits[:, 2],
+                              return_index=True, return_inverse=True)
     v, f = v[first], inv.reshape(-1)[f]
     if tolerance > 0:
         pairs = cKDTree(v).query_pairs(tolerance, output_type="ndarray")
