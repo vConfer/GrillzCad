@@ -72,7 +72,30 @@ Checked against shapes with known answers: clearance and overlap within 0.01 mm,
 
 On the real scan, front six teeth, wall 1.2 mm: 188 flush stones of 1.3 mm, 12 of them with less than 0.3 mm below the seat (at the grooves). Without those, 176 seats are cut into one closed piece, volume 946 to 841 mm³. Filling takes about 20 s, cutting a few seconds. With a wall of 0.8 mm, 161 of 165 seats break through.
 
+## Phase 5: manufacturing and rendering (done)
+
+| Area | Working |
+| --- | --- |
+| Weight | Ten metals with editable densities, own alloys, grams, dwt and troy ounces, sprue and button, resin, stone carats |
+| Casting check | Thin walls, thin details, narrow gaps with colours and a list to click through; separate pieces, closed hollows, crossing triangles |
+| Printing | Size against the printer, support areas, parts that start in the air, a search for a good direction |
+| Pattern | Casting shrinkage, printer error per axis, polishing allowance; calibration from a test piece; keeps the design |
+| Paper | Casting sheet with weight, stones, corrections, results and a picture |
+| Measuring | Distance along the surface |
+| Pictures | Silver, yellow, white and rose gold, platinum; moissanite, diamond, zirconia, ruby, sapphire, emerald, amethyst, citrine, black diamond; finish per piece; four studios and own surroundings; lamp, background, shadow, mirror ground; PNG and JPG in any size |
+| Windows | Installer without Python or Node.js; own window |
+
+On the real scan, the set with 176 stones: 840.9 mm³, 10.99 g in 14K yellow gold (13.07 g/cm³), 1.34 ct of moissanite. The check takes about 45 s and finds one wall of 0.29 mm and one sharp sliver. The pattern with 1.8 % shrinkage and 0.05 mm for polishing is 43.07 instead of 42.20 mm wide and has no crossing triangles.
+Checked against known answers: thin walls and gaps, islands, hollows, the size of patterns within 0.0002 mm, distances on a sphere, a cylinder and a box, carats against the usual 6.5 mm = 1 ct. The installer is built, installed, started, used to make a grill with stones, and removed again on a Windows machine at GitHub for every change.
+
 ## Known limits
+
+- Densities are typical values. Alloys of the same karat differ by a few percent, and so does the weight.
+- The casting check knows sizes, not metal flow: it cannot predict porosity, or say where a sprue belongs.
+- Shrinkage is applied evenly. A real casting shrinks a little less where the investment holds it.
+- Supports for printing are not generated.
+- Pictures: pieces do not mirror each other or themselves, only the surroundings; stones do not throw coloured light. Pictures are for presentation and do not promise a colour.
+- The installer is not signed, so Windows warns at the first start. It has been tested on a Windows machine at GitHub, not on a laptop.
 
 - Drawing speed has been tested with software rendering only, not on a real laptop graphics card.
 - Brushes do not add triangles. Remesh, or mask and refine, when detail runs out.
@@ -107,4 +130,4 @@ On the real scan, front six teeth, wall 1.2 mm: 188 flush stones of 1.3 mm, 12 o
 
 ## Next
 
-Phase 5, manufacturing and rendering: weight, casting compensation, materials and pictures; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
+All planned phases are built. The most useful next step is a printed and cast test piece, to set the shrinkage, the limits and the clearance. Ideas are in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).

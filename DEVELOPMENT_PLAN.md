@@ -44,6 +44,16 @@ Each phase ends with working, tested tools. What is done and what is known to be
 - **Wall check** (`jewelry.py`): distance from the real cutter to the other side of the metal, per seat.
 - **Lettering** (`lettering.py`): outlines from fonts, SVG or pictures are cut into small pieces, mapped through the same chart and lifted along the normals into a closed solid.
 
-## Phase 5: manufacturing and rendering
+## Phase 5: manufacturing and rendering (done)
 
-Weight from solid volume and editable densities, casting and printing compensation, minimum feature checks, gem and metal rendering, photo mode, installer.
+- **Thin parts and gaps** (`backend/geometry/manufacturing.py`): from every point a ball is pushed into the metal, or out of it, as far as the surface around it allows. The widest ball is the size of the detail or the gap there. Walls use the ray and distance measure of phase 3.
+- **Printing**: the solid is cut into layers along the build direction. A region with nothing below it is an island; faces flatter than the limit need support.
+- **Pattern**: the polishing allowance moves only points that a wheel reaches, then everything is scaled by 1 / (1 - shrinkage) and 1 / (1 - printer error) per axis. The result is an object of its own that knows its design, so it cannot be corrected twice.
+- **Distance along the surface** (`frontend/src/core/surfacePath.ts`): shortest way over the edges, then pulled tight on the surface, never through a wall.
+- **Stones** (`frontend/src/viewport/gemMaterial.ts`): rays are followed through the real facets in the shader, with total reflection, body colour and dispersion.
+- **Pictures** (`frontend/src/viewport/photo.ts`): many renderings with slightly moved camera and lamps are averaged. The surroundings are computed (`core/photo.ts`), so no pictures with licences are needed.
+- **Desktop** (`backend/desktop.py`, `packaging/`): PyInstaller folder, window from Edge or Chrome in app mode, ends when the last page closes. Chosen over Electron (100 MB more and a second runtime) and a WebView package (needs .NET parts).
+
+## Ideas for later
+
+Fancy stone shapes, sprue design, supports, thicker walls only where stones sit, code signing for the installer.

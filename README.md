@@ -2,11 +2,13 @@
 
 A 3D CAD and sculpting app for custom dental grillz. It runs on your own computer, in the browser, without accounts, subscriptions or cloud services.
 
-**Status: Phase 4 of 5.** Importing, sculpting, booleans, measuring, repair, checked export, tooth segmentation, grill shells, edge tools, fit checks, cross-sections, stones with cut seats, prongs, text and logos work. Weight, casting compensation and photo rendering come next; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
+**Status: all five planned phases are built.** Importing, sculpting, booleans, measuring, repair, checked export, tooth segmentation, grill shells, edge tools, fit checks, cross-sections, stones with cut seats, prongs, text, logos, metal weight, casting checks, compensated patterns and product pictures work. See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) and [PROGRESS.md](PROGRESS.md). The earlier stone setting tools still work and are described [below](#stone-setting-tools).
 
 ## Install and start on Windows
 
-You need [Python 3.12](https://www.python.org/downloads/) (3.13 also works) and, unless you have a copy with the interface already built, [Node.js 22](https://nodejs.org/) or newer. Git is not needed: use **Code > Download ZIP** on GitHub and unpack it.
+**With the installer:** run `GrandCouerCAD-Setup.exe`. It needs no Python, no Node.js and no administrator password, and the app opens in a window of its own (drawn by Microsoft Edge, which is part of Windows). Closing the window ends the program. GitHub builds the installer for every change: open the latest green run of [Windows app](../../actions/workflows/windows-app.yml) while signed in, and download *GrandCouerCAD-Setup* at the bottom. The installer is not signed, because a certificate costs money, so Windows shows "Windows protected your PC" the first time: choose *More info*, then *Run anyway*. Uninstalling keeps your projects.
+
+**From the source folder** you need [Python 3.12](https://www.python.org/downloads/) (3.13 also works) and, unless you have a copy with the interface already built, [Node.js 22](https://nodejs.org/) or newer. Git is not needed: use **Code > Download ZIP** on GitHub and unpack it.
 
 **Easy way:** double-click `Start Grand Couer CAD.bat`. The first start installs everything it needs.
 
@@ -77,6 +79,22 @@ These tools work on a grill, or on any other closed solid, also one imported fro
 
 **Text** (`L`) places text or a logo (SVG, or a PNG or JPG silhouette) that follows the curve of the metal, raised or engraved. Every letter can be moved, turned and resized. Eight free fonts are included; the fonts of your computer and your own TTF and OTF files work too. The panel shows the thinnest stroke.
 
+## Weight, casting and printing
+
+Press `N` and select the grill.
+
+- **Metal weight** is the volume of the closed solid times the density. Silver, 10K, 14K and 18K gold, platinum and brass are included; change the density to that of your supplier, or add your own alloys. The app remembers them on this computer.
+- **Check for casting** marks walls (red), details (orange) and gaps (purple) that are thinner than your limits, and lists them so that you can click your way through. It also looks for loose pieces, closed hollows and crossing triangles. The limits are starting values; ask your caster.
+- **Printing** shows the size on the printer, what needs support, and parts that start in the air. *Find a good direction* keeps supports off the fitting side where it can. Supports themselves are added in the software of your printer.
+- **Pattern for printing** makes an enlarged copy for the caster: shrinkage of the casting, error of the printer per axis, and an allowance for polishing that leaves the fitting side and the seats alone. All start at zero, because they depend on the machine, resin, alloy and caster. *Work it out from a test piece* turns two measured sizes into the percentage. Ask whether your caster corrects for shrinkage too, or it is counted twice.
+- **Save the casting sheet** writes one page with weight, stones, corrections and check results.
+
+*Measure* (`M`) can now also follow the surface instead of a straight line.
+
+## Pictures
+
+Press `U`. Choose a look, a metal and the stones, turn the model, and *Save the picture* as PNG or JPG up to 8192 pixels. Backgrounds can be plain, fading or transparent; the ground can show a shadow or a mirror image. *Light* moves the lamp and the surroundings, and takes your own surround picture (HDR or JPG, twice as wide as high). Hold still for a moment and the view gets clear. Colour, roughness, metallic look and reflections can be set per piece.
+
 Press `?` for all shortcuts. Projects are saved in `GrandCouerCAD\projects` in your user folder (`GCAD_DATA_DIR` changes that), and a recovery copy is written every 30 seconds while there are unsaved changes.
 
 Good to know:
@@ -101,9 +119,11 @@ backend/             Python, FastAPI
   protocol.py          binary mesh format, also used for .gcad project files
   geometry/            topology, repair, distance fields, booleans (Manifold), checks,
                        segmentation, shell, surface curves, offsets, fitting
-                       stone seats, stone layout, lettering
+                       stone seats, stone layout, lettering, casting checks
+  desktop.py           starts the server and a window of its own
   assets/fonts/        free fonts (Open Font License)
   ops/                 the operations the interface can call
+packaging/           Windows program and installer
 engine/, editor/     earlier stone setting engine and stone editor
 ```
 
@@ -128,6 +148,15 @@ Tests:
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest backend/tests tests
 cd frontend; npm.cmd test; npm.cmd run build
+```
+
+Windows program and installer (needs [Inno Setup 6](https://jrsoftware.org/isdl.php) for the last line):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m PyInstaller packaging\GrandCouerCAD.spec --noconfirm
+.\.venv\Scripts\python.exe packaging\smoke.py dist\GrandCouerCAD\GrandCouerCAD.exe
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\installer.iss
 ```
 
 `frontend/e2e.mjs` drives the built app in a real browser; its header explains how to run it.
