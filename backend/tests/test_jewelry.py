@@ -257,7 +257,8 @@ def test_a_grill_is_filled_and_cut(client, grill):  # noqa: F811
         dict(kind="text", text="G", font="bundled:Anton.ttf", size=1, height=0.2, raised=False, p=s[0, :3].tolist(), n=s[0, 3:].tolist())]}},
         {**local, "stones": stones, "prongs": np.c_[s[:3], np.full(3, 0.4), np.full(3, 0.2)].astype(np.float32)}, 120)
     assert out["report"]["watertight"] and out["report"]["pieces"] == 1 and out["report"]["stones"] == len(s)
-    assert (cut["labels0"] == 1).sum() > 0.9 * (g["labels0"] == 1).sum()           # the fitting surface is still known
+    fitting = [topology.area(x["v0"], x["f0"][(x["labels0"][x["f0"]] == 1).all(axis=1)]) for x in (g, cut)]
+    assert fitting[1] == pytest.approx(fitting[0], rel=0.06)                       # the fitting surface is still known
     # filling once more replaces the stones instead of adding to them
     m, r = run(client, "stone_fill", {**two, "params": params}, {**local, "stones": stones, "v1": scan["v0"], "f1": scan["f0"], "labels1": scan["labels0"]}, 120)
     assert len(r["gone"]) == len(s)

@@ -3,6 +3,7 @@ import manifold3d as m3
 import numpy as np
 from scipy.spatial import cKDTree
 
+from backend.geometry.intersections import settle
 from backend.geometry import gems, sdf, solid, topology
 from backend.geometry.gems import SettingError
 from backend.geometry.shell import INNER
@@ -160,7 +161,9 @@ def build(v, f, stones, prongs, letters, gem, seat, prong_shape, labels=None, na
     keep = [x for x in parts if x.volume() >= CRUMB_MM3]
     if crumbs and keep:
         body = m3.Manifold.compose(keep) if hasattr(m3.Manifold, "compose") else m3.Manifold.batch_boolean(keep, m3.OpType.Add)
-    nv, nf = solid.from_solid(body)
+    nv, nf = solid.from_solid(body.simplify(0.001))                 # without the slivers along the cuts
+    progress(0.9, "Checking for crossings")
+    nv, _ = settle(nv, nf)
     return nv, nf, {"volume_before": before, "volume": body.volume(), "pieces": len(keep), "crumbs": len(crumbs),
                     "pieces_before": len(base.decompose())}
 

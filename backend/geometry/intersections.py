@@ -125,3 +125,38 @@ def self_intersections(v, f, progress=lambda x: None, limit=20_000):
                 pool.shutdown(wait=False, cancel_futures=True)
                 break
     return np.unique(order[np.concatenate(found)]) if found else np.zeros(0, np.int64)
+
+
+def settle(v, f, most=0.006, rounds=60):
+    """
+    Undo crossings that only come from rounding, by moving the points of the triangles involved by a
+    few thousandths of a millimetre. Returns the vertices and how many triangles still cross.
+    """
+    v = np.array(v, np.float32)
+    hits = self_intersections(v, f)
+    if not len(hits) or len(hits) > 2000:
+        return v, len(hits)
+    # only the surroundings have to be looked at again
+    near = np.zeros(len(v), bool)
+    near[f[hits]] = True
+    for _ in range(3):
+        near[f[near[f].any(axis=1)]] = True
+    sub = f[near[f].any(axis=1)]
+    used, g = np.unique(sub, return_inverse=True)
+    g = g.reshape(-1, 3)
+    w = v[used].copy()
+    rng = np.random.default_rng(1)
+    bad = self_intersections(w, g)
+    for i in range(rounds):
+        if not len(bad):
+            break
+        move = np.unique(g[bad])
+        trial = w.copy()
+        trial[move] += rng.normal(0, most / 3 * (0.3 + 0.7 * i / rounds), (len(move), 3)).clip(-most, most).astype(np.float32)
+        now = self_intersections(trial, g)
+        if len(now) < len(bad):
+            w, bad = trial, now
+    out = v.copy()
+    out[used] = w
+    left = len(self_intersections(out, f))
+    return (out, left) if left < len(hits) else (v, len(hits))

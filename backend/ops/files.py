@@ -2,7 +2,7 @@
 import numpy as np
 
 from backend.geometry import meshio, orient, repair, topology
-from backend.geometry.intersections import self_intersections
+from backend.geometry.intersections import self_intersections, settle
 from backend.geometry.solid import apply_matrix
 from backend.ops import GeometryError, mesh_arrays, objects, op
 
@@ -45,9 +45,14 @@ def auto_orient(ctx, meta, arrays):
     return {"matrix": t.T.ravel().tolist()}, {}
 
 
-def validate_part(name, v, f, ctx, at, share):
+def validate_part(name, v, f, ctx, at, share, mend=False):
+    """Report on one object. mend: undo crossings of a few thousandths of a millimetre and return (report, vertices)."""
     r = topology.analyze(v, f, deep=True)
     hits = self_intersections(v, f, lambda x: ctx.progress(at + share * x, f"Checking '{name}' for crossings"))
+    if mend and 0 < len(hits) < 2000:
+        w, left = settle(v, f)
+        if left < len(hits):
+            v, hits = w, self_intersections(w, f)
     r.update(name=name, self_intersecting_faces=int(len(hits)))
     problems = []
     if not r["watertight"] and (r["holes"] or r["boundary_edges"]):
@@ -68,7 +73,7 @@ def validate_part(name, v, f, ctx, at, share):
     if r["components"] > 1:
         warnings.append(f"Made of {r['components']:,} separate pieces")
     r["problems"], r["warnings"] = problems, warnings
-    return r
+    return (r, v) if mend else r
 
 
 @op("validate")
@@ -85,7 +90,8 @@ def export(ctx, meta, arrays):
     fmt = meta.get("format", "stl")
     objs = [(n, apply_matrix(m, v).astype(np.float32), f) for n, m, v, f in objects(meta, arrays)]
     share = 0.85 / len(objs)
-    reports = [validate_part(n, v, f, ctx, i * share, share) for i, (n, v, f) in enumerate(objs)]
+    checked = [validate_part(n, v, f, ctx, i * share, share, mend=True) for i, (n, v, f) in enumerate(objs)]
+    reports, objs = [r for r, _ in checked], [(n, w, f) for (n, _, f), (_, w) in zip(objs, checked)]
     ctx.progress(0.9, "Writing the file")
     try:
         data = meshio.write(objs, fmt)
