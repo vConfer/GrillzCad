@@ -1,7 +1,7 @@
 /**
  * End-to-end check of the built app in a real browser: backend, worker, WebGL and UI together.
  *   1. npm run build            2. python -m backend --no-browser --port 8799   (use a scratch GCAD_DATA_DIR)
- *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry]
+ *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry|casting|photo]
  * The parts are independent and can run at the same time.
  * Needs Playwright (npm i -D playwright && npx playwright install chromium).
  */
@@ -14,7 +14,7 @@ const url = process.argv[2] ?? 'http://127.0.0.1:8799', shots = process.argv[3]
 const runs = (part) => !process.argv[4] || process.argv[4] === part
 if (shots) mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-const page = await browser.newPage({ viewport: process.argv[4] === 'sculpting' ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+const page = await browser.newPage({ viewport: ['sculpting', 'photo'].includes(process.argv[4]) ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry', 'casting'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 const problems = []
 page.setDefaultTimeout(12_000)
 page.on('pageerror', (e) => problems.push(String(e)))
@@ -621,6 +621,186 @@ try {
     await select('Grill')
     await page.keyboard.press('l')
     await page.locator('.stack button', { hasText: 'dot' }).waitFor()
+  })
+  }
+  if (runs('casting')) {
+  const press = async (name) => { await btn(name).click(); await idle() }
+  const download = async (name) => { const [d] = await Promise.all([page.waitForEvent('download'), btn(name).click()]); return readFileSync(await d.path(), 'utf8') }
+  const fresh = async () => { if (await page.locator('.item').count()) await btn('New').click() }
+  await step('weight follows the metal, the density and own alloys', async () => {
+    await fresh()
+    await addShape('Cube')
+    await page.keyboard.press('n')
+    near(await row('Weight'), 13.07, 0.005, '1 cm³ of 14K gold')
+    await field('Metal').selectOption({ label: 'Sterling silver 925' })
+    near(await row('Weight'), 10.36, 0.005, 'silver')
+    await setField('Density', 10.4)
+    near(await row('Weight'), 10.4, 0.005, 'own density')
+    near(await row('Metal to melt'), 13.52, 0.01, 'with sprue')
+    await press('Own alloy')
+    await field('Name of the alloy').fill('Shop gold')
+    await setField('Density of the new alloy', 12)
+    await press('Add alloy')
+    near(await row('Weight'), 12, 0.005, 'own alloy')
+    await press('Delete this alloy')
+    await field('Metal').selectOption({ label: '14K yellow gold' })
+  })
+
+  await step('the check finds a thin wall and leaves a thick one alone', async () => {
+    await press('Check for casting')
+    await page.locator('.row', { hasText: 'No thin walls' }).waitFor()
+    await page.locator('.row', { hasText: 'No thin details' }).waitFor()
+    await page.keyboard.press('q')
+    await setField('Size Y', 0.4)
+    await page.keyboard.press('n')
+    await press('Check for casting')
+    await page.locator('.row', { hasText: '1 thin wall' }).getByText('from 0.40 mm').waitFor()
+    await btn('Show').click()
+    await page.locator('.chips button', { hasText: '0.40' }).click()
+    await page.waitForTimeout(500)
+    await shot('70-thin-wall')
+    await setField('Thinnest wall value', 0.3)
+    await page.getByText('The limits changed since this check.').waitFor()
+    await press('Check for casting')
+    await page.locator('.row', { hasText: 'No thin walls' }).waitFor()
+  })
+
+  await step('printing: size, support and a better direction', async () => {
+    await page.keyboard.press('q')
+    await setField('Size Y', 10)
+    await page.keyboard.press('n')
+    await btn('Printing').click()
+    await setField('Tilt to the side value', 0)
+    await press('Find a good direction')
+    await press('Check for casting')
+    await page.locator('.row', { hasText: 'Size on the printer' }).waitFor()
+    await page.getByRole('radio', { name: 'Support', exact: true }).click()
+    await setField('Printer X', 5)
+    await setField('Printer Y', 5)
+    await setField('Printer Z', 5)
+    await page.getByText('This is larger than the printer.').waitFor()
+    await setField('Printer X', 120)
+    await shot('71-printing')
+  })
+
+  await step('a pattern is larger by exactly the shrinkage', async () => {
+    await setField('Casting shrinkage value', 0)
+    assert.ok(await btn('Make the pattern').isDisabled())
+    await page.locator('summary', { hasText: 'Work it out' }).click()
+    await setField('Size measured', 19.6)
+    await press('Use for casting')
+    await press('Make the pattern')
+    await page.locator('.item-name', { hasText: 'Cube pattern' }).waitFor()
+    near(await row("Weight of 'Cube'"), 13.07, 0.005, 'weight of the finished piece')
+    await page.keyboard.press('q')
+    near(await row('Volume'), 1000 / 0.98 ** 3, 0.05, 'volume of the pattern')
+    await page.keyboard.press('n')
+    const sheet = await download('Save the casting sheet')
+    assert.ok(sheet.includes('13.07 g') && sheet.includes('2 % casting shrinkage') && sheet.includes('data:image/png'))
+    await page.keyboard.press('Control+z')
+    assert.equal(await page.locator('.item').count(), 1)
+    await setField('Casting shrinkage value', 0)
+  })
+
+  await step('distance along the surface', async () => {
+    await fresh()
+    await addShape('Sphere')
+    await page.keyboard.press('1')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('m')
+    for (const way of ['Straight', 'Along the surface']) {
+      await page.getByRole('radio', { name: way, exact: true }).click()
+      await page.mouse.click(cx - 60, cy)
+      await page.mouse.move(cx + 40, cy)
+      await page.mouse.click(cx + 60, cy)
+      await page.waitForTimeout(300)
+    }
+    const [a, b] = (await page.locator('.measure-label').allInnerTexts()).map(parseFloat)
+    const r = 5 // the sphere is 10 mm wide
+    near(b, 2 * r * Math.asin(a / 2 / r), 0.02, 'arc over the chord')
+    await shot('72-surface-distance')
+  })
+  }
+  if (runs('photo')) {
+  const press = async (name) => { await btn(name).click(); await idle() }
+  const picture = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), btn('Save the picture').click()])
+    await idle()
+    const file = readFileSync(await d.path())
+    // decoded by the browser, so the test sees what a viewer would
+    return page.evaluate(async (url) => {
+      const i = new Image(); i.src = url; await i.decode()
+      const c = document.createElement('canvas'); c.width = i.width; c.height = i.height
+      const g = c.getContext('2d'); g.drawImage(i, 0, 0)
+      const at = (x, y) => [...g.getImageData(Math.floor(x * i.width), Math.floor(y * i.height), 1, 1).data]
+      const all = g.getImageData(0, 0, i.width, i.height).data
+      let mean = [0, 0, 0], n = 0
+      for (let k = 0; k < all.length; k += 4) if (Math.abs(all[k] - all[0]) + Math.abs(all[k + 1] - all[1]) + Math.abs(all[k + 2] - all[2]) > 40) { n++; mean = mean.map((m, j) => m + all[k + j]) }
+      return { w: i.width, h: i.height, corner: at(0.02, 0.02), middle: at(0.5, 0.5), share: n / (all.length / 4), mean: mean.map((m) => m / Math.max(n, 1)) }
+    }, `data:image/${d.suggestedFilename().endsWith('jpg') ? 'jpeg' : 'png'};base64,${file.toString('base64')}`)
+  }
+  await step('a stone set in a gold plate', async () => {
+    if (await page.locator('.item').count()) await page.getByTitle('New project').click()
+    await addShape('Cube', { Height: 3 })
+    await page.keyboard.press('Escape')
+    await page.locator('.item').first().click()
+    await page.getByLabel('Material', { exact: true }).selectOption({ label: 'Yellow gold' })
+    await page.keyboard.press('5')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('d')
+    await page.getByRole('radio', { name: 'Place', exact: true }).first().click()
+    await setField('Stone diameter', 4)
+    await page.mouse.click(cx, cy)
+    await idle()
+    await press('Build into the metal')
+    await page.keyboard.press('u')
+    await page.waitForTimeout(1500)
+  })
+  await step('the picture has the chosen size and background', async () => {
+    await field('Picture size').selectOption('own')
+    await setField('Width in pixels', 300)
+    await setField('Height in pixels', 200)
+    await setField('Quality value', 16)
+    await press('Shop white')
+    await press('Fit in the frame')
+    const a = await picture()
+    assert.deepEqual([a.w, a.h], [300, 200])
+    assert.ok(a.corner.slice(0, 3).every((x) => x >= 253), `white background: ${a.corner}`)
+    assert.ok(a.share > 0.1 && a.share < 0.9, `the piece fills a part of the frame: ${a.share}`)
+    assert.ok(a.mean[0] > a.mean[2] + 25, `gold is yellow: ${a.mean}`)
+    await shot('80-photo')
+  })
+  await step('metal, stones and light change the picture; transparent background', async () => {
+    await page.getByRole('radio', { name: 'Transparent', exact: true }).click()
+    await field('Metal of the piece').selectOption({ label: 'Polished silver' })
+    await field('Stones').selectOption({ label: 'Ruby' })
+    const a = await picture()
+    assert.equal(a.corner[3], 0)
+    assert.equal(a.middle[3], 255)
+    assert.ok(a.middle[0] > a.middle[1] + 25 && a.middle[0] > a.middle[2] + 25, `the stone is red: ${a.middle}`)
+    await btn('Satin').click()
+    await setField('Roughness value', 0.6)
+    await btn('Back to polished silver').click()
+    await press('Black mirror')
+    await page.getByRole('radio', { name: 'JPG', exact: true }).click()
+    const b = await picture()
+    assert.ok(b.corner.slice(0, 3).every((x) => x < 60), `dark background: ${b.corner}`)
+    await shot('81-photo-dark')
+  })
+  await step('the look is saved with the project', async () => {
+    await page.keyboard.press('Control+s')
+    await page.getByLabel('Project name').fill('e2e photo')
+    await page.locator('dialog button.primary').click()
+    await idle()
+    await page.getByTitle('New project').click()
+    await page.getByText('Start with a scan or a grill').waitFor()
+    await page.keyboard.press('Control+o')
+    await page.locator('dialog').getByText('e2e photo', { exact: true }).click()
+    await idle()
+    await page.keyboard.press('u')
+    await page.locator('.item').last().click()
+    assert.equal(await field('Stones').inputValue(), 'ruby')
+    assert.equal(await field('Metal of the piece').inputValue(), 'silver')
   })
   }
   assert.deepEqual(problems, [], 'no errors in the browser console')

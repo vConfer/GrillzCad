@@ -99,7 +99,7 @@ function CheckSection({ o, busy }: { o: MeshObject; busy: boolean }) {
       <Slider label="Tilt to the side" unit="°" digits={0} min={-85} max={85} value={t.tilt_side} onChange={(tilt_side) => setCasting({ tilt_side })} />
       <Slider label="Support below" unit="°" digits={0} min={10} max={80} value={t.angle} onChange={(angle) => setCasting({ angle })} title="Surfaces flatter than this need support" />
       <div className="buttons"><button disabled={busy} onClick={() => void bestPrintDirection()} title="Little support, and as little as possible on the fitting side">Find a good direction</button></div>
-      <div className="xyz"><span>Printer</span>{(['X', 'Y', 'Z'] as const).map((a, i) => <NumberField key={a} label={`Printer ${a}`} digits={0} min={10} max={1000} value={t.plate[i]} onCommit={(v) => setCasting({ plate: t.plate.map((x, k) => (k === i ? v : x)) as [number, number, number] })} />)}</div>
+      <div className="xyz"><span>Printer</span>{(['X', 'Y', 'Z'] as const).map((a, i) => <NumberField key={a} label={`Printer ${a}`} digits={0} min={1} max={1000} value={t.plate[i]} onCommit={(v) => setCasting({ plate: t.plate.map((x, k) => (k === i ? v : x)) as [number, number, number] })} />)}</div>
       {p && !castingStale(r) ? <>
         <Row label="Size on the printer"><span className={`value ${fits ? '' : 'error'}`}>{p.print.size.map((x) => mm(x, 1)).join(' × ')} mm</span></Row>
         {!fits && <p className="error">This is larger than the printer.</p>}
