@@ -62,6 +62,9 @@ def casting_check(ctx, meta, arrays):
     codes[thin] = mf.FEATURE
     ctx.progress(0.65, "Checking for crossings")
     hits = self_intersections(np.asarray(w, np.float32), f, lambda x: ctx.progress(0.65 + 0.15 * x, "Checking for crossings"))
+    crossings = len(hits)
+    if 0 < crossings < 2000:                                    # rounding, which the export mends as well, is no fault of the design
+        crossings = settle(np.asarray(w, np.float32), f)[1]
     hollow, pieces = mf.cavities(w, f)
     pr = mf.printing(w, f, labels, up, angle, progress=_part(ctx.progress, 0.8, 0.98))
     area = vertex_area(w, f)
@@ -69,7 +72,7 @@ def casting_check(ctx, meta, arrays):
     held = walls & (wall < 5.9)
     return {"spots": mf.spots(w, f, codes, size), "wall_min": float(wall[held].min()) if held.any() else None,
             "area": {k: float(area[codes == c].sum()) for k, c in (("wall", mf.WALL), ("feature", mf.FEATURE), ("gap", mf.GAP))},
-            "crossings": int(len(hits)), "nonmanifold": r["nonmanifold_edges"], "pieces": pieces, "hollows": hollow, "volume": abs(topology.volume(w, f)),
+            "crossings": int(crossings), "nonmanifold": r["nonmanifold_edges"], "pieces": pieces, "hollows": hollow, "volume": abs(topology.volume(w, f)),
             "print": {"size": pr.size.tolist(), "area": pr.area, "inner_area": pr.inner_area, "islands": pr.islands[:60], "island_count": len(pr.islands)}}, \
         {"codes": codes, "hanging": pr.hanging.astype(np.uint8)}
 
@@ -79,6 +82,15 @@ def print_direction(ctx, meta, arrays):
     _, m, v, f = objects(meta, arrays)[0]
     up = mf.best_way_up(solid.apply_matrix(m, v), f, _labels(arrays, v), float(meta.get("params", {}).get("angle", 45)))
     return {"up": [float(x) for x in up]}, {}
+
+
+def _away(surf, bad, rounds):
+    """1 far from the marked points, falling to 0 at and around them."""
+    near = bad.astype(float)
+    if bad.any():
+        for _ in range(rounds):
+            near = np.maximum(near, surf.average @ near)
+    return 1 - np.clip(near * 3, 0, 1)
 
 
 @op("compensate")
@@ -99,16 +111,14 @@ def compensate(ctx, meta, arrays):
     if polish:
         grown, move = mf.polish_allowance(w, f, _labels(arrays, v), polish, progress=_part(ctx.progress, 0, 0.7))
         ctx.progress(0.75, "Checking the new surface")
-        old, new = self_intersections(np.asarray(w, np.float32), f), self_intersections(np.asarray(grown, np.float32), f)
-        if len(new) > len(old):
+        surf, bad = mf.Surface(w, f), np.zeros(len(v), bool)
+        for i in range(5):
+            trial, left = settle(np.asarray(w + (grown - w) * _away(surf, bad, 4 + 3 * i)[:, None], np.float32), f)
+            if not left:
+                break
             # stand back where neighbouring parts would run into each other
-            bad = np.zeros(len(v), bool)
-            bad[f[np.setdiff1d(new, old)].ravel()] = True
-            surf = mf.Surface(w, f)
-            near = bad.astype(float)
-            for _ in range(6):
-                near = np.maximum(near, surf.average @ near)
-            grown = w + (grown - w) * (1 - np.clip(near * 3, 0, 1))[:, None]
+            bad[f[self_intersections(trial, f)].ravel()] = True
+        grown = trial
         moved = float(np.linalg.norm(grown - w, axis=1).max())
         w = grown
     k = mf.factors(cast, pr)
