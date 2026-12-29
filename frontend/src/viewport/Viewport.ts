@@ -2,7 +2,7 @@ import {
   ACESFilmicToneMapping, AmbientLight, ArrowHelper, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper,
   Group, LineBasicMaterial, LineLoop, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Object3D, Plane, PlaneGeometry,
   PMREMGenerator, Points, PointsMaterial, Quaternion, Ray, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, FrontSide,
-  type MeshStandardMaterial,
+  type MeshStandardMaterial, type OrthographicCamera,
 } from 'three'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -22,11 +22,17 @@ import { CameraController } from './CameraController'
 import { axisOf, footing, gapTo, newStone, paintStones, type Setting, type Stone, type V3 } from '../core/gems'
 import { editSetting, keepBeads, metal, placeItem, setStoneTool, setTextTool, settingOf, fillStones } from '../core/jewelry'
 import { JewelLayer } from './jewels'
+import { PhotoRenderer } from './photo'
+import { castingTint, CASTING_COLORS, currentCasting } from '../core/casting'
+import { sizeOf } from '../core/photo'
+import { surfacePath } from '../core/surfacePath'
 import { BACK, BACK_NEUTRAL, createMaterial, setPalette } from './material'
 
 const ACCENT = 0xd9b36c
 const FRAME_BUDGET_MS = 18
 const CLICK_PX = 5
+/** pictures that are averaged while the view stands still */
+const PREVIEW_SAMPLES = 96
 
 interface Sample { x: number; y: number; pressure: number }
 interface Stroke {
@@ -64,6 +70,11 @@ export class Viewport {
   private sectionLines = new Group()
   private sectionCaps = new Group()
   private jewels = new JewelLayer()
+  private photo: PhotoRenderer | null = null
+  private photoStale = true
+  private photoBusy = false
+  /** share of the full resolution in the photo view, lowered on slow graphics cards; saved pictures are always full */
+  private photoScale = 1
   /** stones, prongs or text being changed by the pointer */
   private jewel: { o: MeshObject; setting: Setting; kind: 'drag' | 'paint' | 'erase'; what: 'stones' | 'prongs' | 'items'; ids: string[]; start: Vector3; changed: boolean; last: Vector3 | null } | null = null
   /** curve point being dragged */
@@ -146,6 +157,9 @@ export class Viewport {
       (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth, (s: any) => s.fit]) {
       watch(pick, () => this.syncTools())
     }
+    for (const pick of [(s: any) => s.objects, (s: any) => s.revision, (s: any) => s.gem, (s: any) => s.gemstone, (s: any) => s.photo.scans, (s: any) => s.mode]) watch(pick, () => { this.photoStale = true; this.syncJewels() })
+    watch((s) => s.photo, () => this.invalidate())
+    for (const pick of [(s: any) => s.casting.show, (s: any) => s.castResult]) watch(pick, () => this.syncRegions())
     watch((s) => s.measurements, () => this.syncMeasurements())
     for (const pick of [(s: any) => s.objects, (s: any) => s.mode, (s: any) => s.teeth, (s: any) => s.selection, (s: any) => s.fit,
       (s: any) => s.fitResult, (s: any) => s.undercutResult, (s: any) => s.revision]) watch(pick, () => { this.syncRegions(); this.syncFit() })
@@ -179,14 +193,19 @@ export class Viewport {
     if (this.stroke) this.runStroke()
     this.controls.tick()
     if (this.cursorStale) this.updateCursor()
-    if (!this.needsRender) return
+    const more = get().mode === 'photo' && !this.photoBusy && !!this.photo && !this.needsRender && this.photo.samples < PREVIEW_SAMPLES
+    if (this.photoBusy || (!this.needsRender && !more)) return
+    if (more) return this.photoStep()
     this.needsRender = false
     if (this.jewelsStale) { this.jewelsStale = false; this.jewels.sync((o) => this.matrixOf(o), this.jewel && { id: this.jewel.o.id, setting: this.jewel.setting }) }
     this.render()
   }
 
   private render() {
-    const { view } = get(), cam = this.controls.camera
+    const { view, mode } = get(), cam = this.controls.camera
+    if (this.photoBusy) return
+    if (mode === 'photo') return this.photoFirst()
+    if (this.photo) this.photo.close()
     this.gizmo.camera = cam
     const yaw = (view.lightYaw * Math.PI) / 180, pitch = (view.lightPitch * Math.PI) / 180
     this.key.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
@@ -219,8 +238,64 @@ export class Viewport {
     this.resize()
   }
 
+  // ---- photo --------------------------------------------------------------------
+  /** Part of the view that will be in the picture, in canvas pixels. */
+  photoFrame() {
+    if (get().mode !== 'photo') return null
+    const { width, height } = sizeOf(get().photo), W = this.canvas.clientWidth, H = this.canvas.clientHeight, k = Math.min(W / width, H / height)
+    return { x: (W - width * k) / 2, y: (H - height * k) / 2, w: width * k, h: height * k }
+  }
+  photoChanged() { this.photoStale = true; this.invalidate() }
+  private photoFirst() {
+    if (this.jewelsStale) { this.jewelsStale = false; this.jewels.sync((o) => this.matrixOf(o), null) }
+    this.photo ??= new PhotoRenderer(this.renderer)
+    if (this.photoStale) { this.photoStale = false; this.photo.sync(this.jewels.group, (o) => this.matrixOf(o)) }
+    this.photo.samples = 0
+    this.photoStep()
+    this.onFrame?.()
+  }
+  private photoStep() {
+    const size = this.renderer.getDrawingBufferSize(new Vector2())
+    const p = this.photo!, k = this.photoScale, start = performance.now()
+    p.step(this.controls.camera, Math.max(64, Math.round(size.x * k)), Math.max(64, Math.round(size.y * k)))
+    // red, green and blue of the stones come one after the other
+    if (p.samples === 1 || p.samples % 3 === 1) p.present()
+    else if (p.samples > 6) return
+    if (p.samples > 6) return
+    const gl = this.renderer.getContext()
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)) // waits until the card is done
+    const ms = performance.now() - start
+    // the first picture includes making the shaders
+    if (p.samples > 1 && ms > 140 && k > 0.2) this.photoScale = Math.max(0.2, k * Math.sqrt(70 / ms))
+    else if (p.samples === 6 && ms < 12 && k < 1) this.photoScale = Math.min(1, k * 1.5)
+  }
+  /** The framed part of the view as a picture of w x h pixels. */
+  async photograph(w: number, h: number, samples: number, progress: (share: number) => boolean): Promise<Blob> {
+    this.photoFirst()
+    const f = this.photoFrame()!, cam = this.controls.camera.clone(), share = f.h / this.canvas.clientHeight
+    if ('isPerspectiveCamera' in cam) { cam.fov = (2 * Math.atan(Math.tan((cam.fov * Math.PI) / 360) * share) * 180) / Math.PI; cam.aspect = w / h }
+    else { const c = cam as OrthographicCamera, y = ((c.top - c.bottom) / 2) * share; c.top = y; c.bottom = -y; c.right = (y * w) / h; c.left = -c.right }
+    cam.updateProjectionMatrix()
+    this.photoBusy = true
+    try { return await this.photo!.picture(cam, w, h, samples, progress) } finally { this.photoBusy = false; this.invalidate() }
+  }
+
+  /** Bring a place into the middle, seen from where the metal faces the camera. */
+  lookAt(p: [number, number, number]) {
+    const at = new Vector3(...p), o = activeMesh(), n = new Vector3()
+    if (o) {
+      const m = new Matrix4().fromArray(o.matrix), local = at.clone().applyMatrix4(m.clone().invert()), hit = { point: new Vector3(), distance: 0, faceIndex: 0 }
+      o.mesh.bvh.closestPointToPoint(local, hit)
+      const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromArray(o.mesh.positions, o.mesh.index[hit.faceIndex * 3 + k] * 3))
+      n.copy(b.sub(a).cross(c.sub(a))).transformDirection(m)
+    }
+    const side = n.lengthSq() > 0.5
+    this.controls.animateTo({ target: at, distance: 14, ...(side && { yaw: Math.atan2(n.x, n.z), pitch: Math.max(-1.4, Math.min(1.4, Math.asin(n.y))) }) })
+  }
+
   /** PNG of the current view without helpers. */
   screenshot(): Promise<Blob | null> {
+    if (get().mode === 'photo') { this.photoFirst(); return new Promise((r) => this.canvas.toBlob(r, 'image/png')) }
     const helpers = [this.grid, this.measureLines, this.curveLines, this.fitLines, this.sectionLines, ...this.symmetryPlanes, this.slicePlane]
     const was = helpers.map((h) => h.visible)
     helpers.forEach((h) => (h.visible = false))
@@ -244,22 +319,24 @@ export class Viewport {
       live.add(o.id)
       let s = this.shown.get(o.id)
       if (!s) {
-        const node = new Mesh(o.mesh.geometry, createMaterial(o.material))
+        const node = new Mesh(o.mesh.geometry, createMaterial(o.material, o.finish))
         node.matrixAutoUpdate = false
         this.scene.add(node)
         this.shown.set(o.id, (s = { node, mesh: o.mesh }))
         node.frustumCulled = false // bounds are only updated after a stroke
         node.userData.material = o.material
+        node.userData.finish = o.finish
       }
       if (s.mesh !== o.mesh) {
         s.mesh.dispose() // frees GPU memory only; undo uploads it again
         s.mesh = o.mesh
         s.node.geometry = o.mesh.geometry
       }
-      if (s.node.userData.material !== o.material) {
+      if (s.node.userData.material !== o.material || s.node.userData.finish !== o.finish) {
         s.node.material.dispose()
-        s.node.material = createMaterial(o.material)
+        s.node.material = createMaterial(o.material, o.finish)
         s.node.userData.material = o.material
+        s.node.userData.finish = o.finish
       }
       if (s.node.material.flatShading !== o.flat) { s.node.material.flatShading = o.flat; s.node.material.needsUpdate = true }
       this.placeNode(o, s.node)
@@ -362,7 +439,7 @@ export class Viewport {
     } else if (!usable) this.gizmo.detach()
 
     // ---- selection box
-    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut', 'fit', 'section', 'stones', 'prongs', 'text'].includes(s.mode) && !s.preview
+    this.box.visible = sel.length > 0 && !['sculpt', 'teeth', 'grill', 'curve', 'cut', 'fit', 'section', 'stones', 'prongs', 'text', 'cast', 'photo'].includes(s.mode) && !s.preview
     if (this.box.visible) {
       const pts: number[] = []
       for (const o of sel) if (isVisible(s.objects, o)) corners(o.mesh.geometry.boundingBox!, new Matrix4().fromArray(o.matrix), pts)
@@ -397,6 +474,13 @@ export class Viewport {
   }
 
   focus(all = false) {
+    const f = this.photoFrame()
+    if (f && this.photo) {
+      if (this.photoStale) this.photoFirst()
+      const b = this.photo.box
+      if (!b.isEmpty()) this.controls.frame(b.getCenter(new Vector3()), b.getSize(new Vector3()), [f.w / this.canvas.clientWidth, f.h / this.canvas.clientHeight])
+      return
+    }
     const sel = all ? [] : selectedMeshes()
     const b = sel.length ? worldBox(sel) : null
     const box = b ? new Box3(b.min, b.max) : this.visibleBox()
@@ -591,7 +675,12 @@ export class Viewport {
       const p = this.snapPoint(h)
       if (!this.pendingPoint) this.pendingPoint = p
       else {
-        set({ measurements: [...measurements, { id: newId(), a: this.pendingPoint.toArray(), b: p.toArray() }] })
+        const a = this.pendingPoint.toArray() as V3, b = p.toArray() as V3, m = { id: newId(), a, b }
+        if (get().measureSurface) {
+          const o = h.object, to = new Matrix4().fromArray(o.matrix), back = to.clone().invert(), way = surfacePath(o.mesh, this.pendingPoint.clone().applyMatrix4(back).toArray(), p.clone().applyMatrix4(back).toArray())
+          if (!way) toast('error', 'These points lie on separate pieces, so there is no way along the surface.')
+          else set({ measurements: [...measurements, { ...m, length: way.length, path: way.points.map((q) => new Vector3(...q).applyMatrix4(to).toArray() as V3) }] })
+        } else set({ measurements: [...measurements, m] })
         this.pendingPoint = null
       }
       this.syncMeasurements()
@@ -909,9 +998,11 @@ export class Viewport {
   private syncRegions() {
     const s = get(), dental = s.mode === 'teeth' || s.mode === 'grill'
     const fit = s.mode === 'fit' ? currentFit() : null, under = s.mode === 'fit' && s.fit.show === 'undercut' ? currentUndercut() : null
+    const cast = s.mode === 'cast' ? currentCasting() : null, castMap = cast && castingTint(cast, s.casting.show)
     for (const o of s.objects) {
       const node = this.shown.get(o.id)?.node
       if (!node) continue
+      if (cast?.id === o.id && castMap) { o.mesh!.showMap(castMap); setPalette(node.material, CASTING_COLORS); continue }
       const map = fit?.grill.id === o.id ? fitTint(fit, s.fit) : under?.scan.id === o.id ? undercutTint(under, s.fit, o.mesh!.labels) : null
       o.mesh!.showMap(map)
       if (map) { setPalette(node.material, FIT_COLORS); continue }
@@ -1273,13 +1364,14 @@ export class Viewport {
       c.geometry.dispose()
       ;(c.material as LineBasicMaterial).dispose()
     }
-    const pts = get().measurements.flatMap((m) => [...m.a, ...m.b])
+    const all = get().measurements, pts = all.flatMap((m) => (m.path ? [] : [...m.a, ...m.b])), ways = all.flatMap((m) => (m.path ?? []).slice(1).flatMap((q, i) => [...m.path![i], ...q]))
+    const ends = all.flatMap((m) => (m.path ? [...m.a, ...m.b] : []))
     if (this.pendingPoint) pts.push(...this.pendingPoint.toArray(), ...(this.hoverPoint ?? this.pendingPoint).toArray())
     else if (this.hoverPoint && get().mode === 'measure') pts.push(...this.hoverPoint.toArray(), ...this.hoverPoint.toArray())
-    if (pts.length) {
-      const g = () => new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(pts), 3))
-      const line = new LineSegments(g(), new LineBasicMaterial({ color: ACCENT, depthTest: false, transparent: true }))
-      const dots = new Points(g(), new PointsMaterial({ color: ACCENT, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }))
+    if (pts.length || ways.length) {
+      const g = (pts: number[]) => new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(pts), 3))
+      const line = new LineSegments(g([...pts, ...ways]), new LineBasicMaterial({ color: ACCENT, depthTest: false, transparent: true }))
+      const dots = new Points(g([...pts, ...ends]), new PointsMaterial({ color: ACCENT, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }))
       line.renderOrder = dots.renderOrder = 10
       line.frustumCulled = dots.frustumCulled = false
       this.measureLines.add(line, dots)
@@ -1289,12 +1381,12 @@ export class Viewport {
 
   /** Labels for measurements in pixels, including the one being drawn. */
   measureLabels(): { id: string; x: number; y: number; mm: number }[] {
-    const all = get().measurements.map((m) => ({ id: m.id, a: new Vector3(...m.a), b: new Vector3(...m.b) }))
-    if (this.pendingPoint && this.hoverPoint) all.push({ id: 'pending', a: this.pendingPoint, b: this.hoverPoint })
+    const all = get().measurements.map((m) => ({ id: m.id, a: new Vector3(...m.a), b: new Vector3(...m.b), path: m.path, length: m.length }))
+    if (this.pendingPoint && this.hoverPoint) all.push({ id: 'pending', a: this.pendingPoint, b: this.hoverPoint, path: undefined, length: undefined })
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight
-    return all.map(({ id, a, b }) => {
-      const p = a.clone().add(b).multiplyScalar(0.5).project(this.controls.camera)
-      return { id, x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, mm: a.distanceTo(b) }
+    return all.map(({ id, a, b, path, length }) => {
+      const p = (path ? new Vector3(...path[path.length >> 1]) : a.clone().add(b).multiplyScalar(0.5)).project(this.controls.camera)
+      return { id, x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, mm: length ?? a.distanceTo(b) }
     })
   }
 }

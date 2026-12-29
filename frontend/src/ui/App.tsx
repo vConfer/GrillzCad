@@ -21,10 +21,11 @@ export function App() {
   const panels = useStore((s) => s.panels)
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (isDirty()) e.preventDefault() }
+    const here = new EventSource('/api/window') // the desktop program ends when no page is open
     addEventListener('keydown', onKey)
     addEventListener('beforeunload', warn)
     const stop = startAutosave(() => viewport()?.idle ?? true), still = startJewelry()
-    return () => { still(); removeEventListener('keydown', onKey); removeEventListener('beforeunload', warn); stop() }
+    return () => { here.close(); still(); removeEventListener('keydown', onKey); removeEventListener('beforeunload', warn); stop() }
   }, [])
   return (
     <div className={`app ${panels.left ? '' : 'no-left'} ${panels.right ? '' : 'no-right'}`}
@@ -47,7 +48,8 @@ function RightBar() {
 }
 
 function Stage() {
-  const canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null), sketch = useRef<SVGPathElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null), sketch = useRef<SVGPathElement>(null), frame = useRef<HTMLDivElement>(null), photo = useStore((s) => s.mode === 'photo')
+  useStore((s) => s.photo)
   const empty = useStore((s) => !s.objects.length), [failed, setFailed] = useState('')
   useEffect(() => {
     let v: Viewport
@@ -56,6 +58,8 @@ function Stage() {
     v.onFrame = () => {
       const el = labels.current
       if (!el) return
+      const f = v.photoFrame()
+      if (f && frame.current) Object.assign(frame.current.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` })
       const s = v.sketchPoints()
       sketch.current?.setAttribute('d', s?.points.length ? `M${s.points.map((p) => p.map((x) => x.toFixed(1)).join(' ')).join('L')}${s.closed ? 'Z' : ''}` : '')
       const list = [...v.measureLabels().map((m) => ({ ...m, text: `${mm(m.mm)} mm`, kind: 'measure-label' })),
@@ -75,6 +79,7 @@ function Stage() {
       <canvas ref={canvas} aria-label="3D view" />
       <svg className="sketch" aria-hidden="true"><path ref={sketch} /></svg>
       <div ref={labels} className="labels" />
+      {photo && <div ref={frame} className="photo-frame" aria-hidden="true" />}
       <ViewCube />
       {failed && <div className="welcome"><h1>3D graphics are not available</h1><p>This browser could not start WebGL. Update the graphics driver or turn on hardware acceleration in the browser settings.</p><code>{failed}</code></div>}
       {empty && !failed && <Welcome />}

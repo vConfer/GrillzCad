@@ -5,7 +5,7 @@ import {
 } from 'three'
 import { axisOf, gemGeometry, girdleDepth, poseAt, prongGeometry, type Gem, type Prong, type Setting, type Stone, type V3 } from '../core/gems'
 import { currentCheck, shapedOf } from '../core/jewelry'
-import { MATERIALS } from '../core/materials'
+import { finishOf, GEMSTONES } from '../core/materials'
 import { activeMesh, get, isVisible, type SceneObject } from '../core/store'
 
 const PICKED = new Color(0xffc24a), THROUGH = new Color(0xff3b30), THIN = new Color(0xffa040), PLAIN = new Color(0xffffff)
@@ -40,10 +40,12 @@ export class JewelLayer {
       })
     }
     const s = get(), active = activeMesh(s)
+    this.stoneMaterial.color.set(s.gemstone === 'moissanite' ? 0xf2f6ff : GEMSTONES[s.gemstone].color)
     for (const o of s.objects) {
       const st = live?.id === o.id ? live.setting : o.setting
       if (!st || !o.mesh || !isVisible(s.objects, o) || s.preview?.hidden.includes(o.id)) continue
       const g = new Group()
+      g.userData.object = o.id
       g.matrixAutoUpdate = false
       g.matrix.copy(matrixOf(o))
       this.group.add(g)
@@ -66,6 +68,7 @@ export class JewelLayer {
     const own = st.done ? gemGeometry(st.done.gem) : this.gemGeometry()
     const m = new InstancedMesh(own, this.stoneMaterial, st.stones.length), check = st.done ? null : currentCheck(o), { seat, mode } = get()
     m.userData.own = !!st.done
+    m.userData.gem = st.done?.gem ?? get().gem
     const show = check && (mode === 'stones' || mode === 'prongs')
     st.stones.forEach((s, i) => {
       const n = axisOf(s)
@@ -81,7 +84,7 @@ export class JewelLayer {
   private prongs(g: Group, st: Setting, picked: Set<string>, o: SceneObject) {
     const { beads } = get(), sizes = new Map<string, Prong[]>()
     for (const p of st.prongs) { const k = `${p.d.toFixed(2)} ${p.h.toFixed(2)}`; sizes.set(k, [...(sizes.get(k) ?? []), p]) }
-    const { color, roughness, metalness } = MATERIALS[o.material]
+    const { color, roughness, metalness } = finishOf(o)
     for (const list of sizes.values()) {
       const material = new MeshStandardMaterial({ color, roughness, metalness })
       const m = new InstancedMesh(prongGeometry(list[0].d, list[0].h, beads), material, list.length)
@@ -93,7 +96,7 @@ export class JewelLayer {
   }
 
   private items(g: Group, st: Setting, o: SceneObject, selected: string | null) {
-    const { color, roughness, metalness } = MATERIALS[o.material]
+    const { color, roughness, metalness } = finishOf(o)
     for (const x of st.items) {
       // while the letters are being made again the last ones follow along
       const r = shapedOf(o, x) ?? get().shaped[x.id]
@@ -103,6 +106,7 @@ export class JewelLayer {
         : new MeshStandardMaterial({ color: x.id === selected ? 0xe0803a : 0x5b4a38, roughness: 0.8, metalness: 0.1, flatShading: true })
       const m = new Mesh(b, material)
       m.userData.own = m.userData.material = true
+      m.userData.engraved = !x.raised
       m.frustumCulled = false
       m.matrixAutoUpdate = false
       if (r.item.p !== x.p) m.matrix.copy(poseAt(local(x.p), local(x.n)).multiply(poseAt(local(r.item.p), local(r.item.n)).invert()))

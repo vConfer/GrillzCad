@@ -1,11 +1,12 @@
 """FastAPI application: job API, project storage, and the built frontend."""
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -19,7 +20,8 @@ DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 BINARY = "application/octet-stream"
 
 
-def create_app(data_dir=None, extra_origins=(), dist: Path = DIST) -> FastAPI:
+def create_app(data_dir=None, extra_origins=(), dist: Path = DIST, watch=None) -> FastAPI:
+    """watch: a desktop.Watch that is told when pages open and close."""
     @asynccontextmanager
     async def lifespan(app):
         app.state.jobs = JobManager()
@@ -61,6 +63,21 @@ def create_app(data_dir=None, extra_origins=(), dist: Path = DIST) -> FastAPI:
     def health():
         return {"app": "Grand Couer CAD", "version": __version__, "ops": OP_NAMES,
                 "data_dir": str(store.root)}
+
+    @app.get("/api/window")
+    async def window():
+        """Stays open as long as the page does, so that the desktop program knows when to end."""
+        async def beat():
+            if watch:
+                watch.change(1)
+            try:
+                while True:
+                    yield ": here\n\n"
+                    await asyncio.sleep(5)
+            finally:
+                if watch:
+                    watch.change(-1)
+        return StreamingResponse(beat(), media_type="text/event-stream")
 
     # ---- jobs --------------------------------------------------------
     def job_or_404(job_id):

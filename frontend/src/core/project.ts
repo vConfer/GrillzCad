@@ -12,6 +12,7 @@ interface ProjectMeta {
   shell?: ReturnType<typeof get>['shell']; fit?: Partial<ReturnType<typeof get>['fit']>; symmetry: [boolean, boolean, boolean]; brushes: ReturnType<typeof get>['brushes']; placement: number[] | null
   measurements: ReturnType<typeof get>['measurements']
   jewelry?: Partial<Pick<ReturnType<typeof get>, 'gem' | 'seat' | 'beads' | 'stoneTool' | 'prongTool' | 'textTool'>>
+  look?: Partial<Pick<ReturnType<typeof get>, 'gemstone' | 'photo'>>
 }
 
 export function serialize(name: string | null) {
@@ -29,6 +30,7 @@ export function serialize(name: string | null) {
     // imported stamp pictures are not stored in projects
     brushes: { ...s.brushes, stamp: { ...s.brushes.stamp, stamp: s.brushes.stamp.stamp.kind === 'image' ? { kind: 'round' } : s.brushes.stamp.stamp } },
     placement: s.placement, measurements: s.measurements,
+    look: { gemstone: s.gemstone, photo: s.photo },
     jewelry: { gem: s.gem, seat: s.seat, beads: s.beads, stoneTool: { ...s.stoneTool, selected: [] }, prongTool: { ...s.prongTool, selected: [] },
       textTool: { ...s.textTool, picture: null, selected: null, letter: null } } }
   return pack(meta, arrays)
@@ -40,7 +42,7 @@ async function restore(data: ArrayBuffer, recovered: boolean) {
   if (meta.format > FORMAT) throw new Error('This project was saved by a newer version of Grand Couer CAD.')
   const objects: SceneObject[] = []
   for (const o of meta.objects) {
-    objects.push({ ...o, regions: o.regions ?? null, setting: o.setting ?? null, mesh: o.mesh === null ? null : await createMesh(arrays[`v${o.mesh}`] as Float32Array,
+    objects.push({ ...o, regions: o.regions ?? null, setting: o.setting ?? null, finish: o.finish ?? null, pattern: o.pattern ?? null, mesh: o.mesh === null ? null : await createMesh(arrays[`v${o.mesh}`] as Float32Array,
       arrays[`f${o.mesh}`] as Uint32Array, arrays[`mask${o.mesh}`] as Float32Array | undefined, arrays[`labels${o.mesh}`] as Uint8Array | undefined) })
   }
   set((s) => ({
@@ -48,6 +50,7 @@ async function restore(data: ArrayBuffer, recovered: boolean) {
     brushes: { ...s.brushes, ...meta.brushes }, placement: meta.placement, measurements: meta.measurements ?? [],
     gem: { ...s.gem, ...meta.jewelry?.gem }, seat: { ...s.seat, ...meta.jewelry?.seat }, beads: { ...s.beads, ...meta.jewelry?.beads }, stoneTool: { ...s.stoneTool, ...meta.jewelry?.stoneTool },
     prongTool: { ...s.prongTool, ...meta.jewelry?.prongTool }, textTool: { ...s.textTool, ...meta.jewelry?.textTool }, check: null, shaped: {},
+    gemstone: meta.look?.gemstone ?? s.gemstone, photo: { ...s.photo, ...meta.look?.photo }, castResult: null,
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: recovered ? -1 : s.revision + 1, dialog: null,
   }))
 }
@@ -70,7 +73,7 @@ export const openFile = (f: File) => job(`Opening ${f.name}`, async () => restor
 export const recoverAutosave = () => job('Recovering', async () => restore(await api.loadAutosave(), true))
 
 export function newProject() {
-  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, fitResult: null, undercutResult: null, check: null, shaped: {}, projectName: null, placement: null, measurements: [],
+  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, fitResult: null, undercutResult: null, check: null, castResult: null, shaped: {}, projectName: null, placement: null, measurements: [],
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: s.revision + 1, dialog: null }))
   void api.dropAutosave().catch(() => {})
 }

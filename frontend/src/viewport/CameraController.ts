@@ -106,15 +106,15 @@ export class CameraController {
     return this.anim !== null
   }
 
-  /** Fit a box into the view, looking from the current direction. */
-  frame(center: Vector3, size: Vector3) {
+  /** Fit a box into the view, or into the middle part of it, looking from the current direction. */
+  frame(center: Vector3, size: Vector3, share: [number, number] = [1, 1]) {
     const q = this.camera.quaternion, half = size.clone().multiplyScalar(0.5)
     const extent = (x: number, y: number, z: number) => {
       const a = new Vector3(x, y, z).applyQuaternion(q)
       return Math.abs(a.x) * half.x + Math.abs(a.y) * half.y + Math.abs(a.z) * half.z
     }
     const t = Math.tan(MathUtils.degToRad(FOV / 2)), aspect = this.width / this.height
-    const fit = Math.max(extent(0, 1, 0), extent(1, 0, 0) / aspect, 0.25) / t
+    const fit = Math.max(extent(0, 1, 0) / share[1], extent(1, 0, 0) / aspect / share[0], 0.25) / t
     this.animateTo({ target: center.clone(), distance: fit * 1.2 + (this.orthoMode ? 0 : extent(0, 0, 1)) })
   }
 }

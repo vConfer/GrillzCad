@@ -1,5 +1,5 @@
 import { Color, DataTexture, DoubleSide, MeshStandardMaterial, NearestFilter } from 'three'
-import { MATERIALS, type MaterialId } from '../core/materials'
+import { finishOf, type Finish, type MaterialId } from '../core/materials'
 
 export const BACK = new Color().setRGB(0.36, 0.09, 0.08), BACK_NEUTRAL = new Color().setRGB(0.2, 0.21, 0.23)
 
@@ -8,9 +8,9 @@ export const BACK = new Color().setRGB(0.36, 0.09, 0.08), BACK_NEUTRAL = new Col
  * labelled areas (teeth, fitting surface) are tinted, and
  * the back of a surface is red, which makes open or inside-out meshes obvious.
  */
-export function createMaterial(id: MaterialId) {
-  const { color, roughness, metalness } = MATERIALS[id]
-  const m = new MeshStandardMaterial({ color, roughness, metalness, side: DoubleSide })
+export function createMaterial(id: MaterialId, finish: Finish | null = null) {
+  const { color, roughness, metalness, reflect } = finishOf({ material: id, finish })
+  const m = new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: reflect, side: DoubleSide })
   const palette = new DataTexture(new Uint8Array(256 * 4), 256, 1)
   palette.magFilter = palette.minFilter = NearestFilter
   palette.needsUpdate = true

@@ -6,7 +6,9 @@ import type { ExportReport, MeshReport } from './api'
 import type { FitResult, UndercutResult } from './fit'
 import type { CheckResult, FontInfo, Shaped } from './jewelry'
 import { DEFAULT_BEADS, DEFAULT_SEAT, GEMS, type Beads, type Gem, type Seat, type Setting } from './gems'
-import type { MaterialId } from './materials'
+import { loadWorkshop, type CastingResult, type CastingTool, type Pattern } from './casting'
+import type { Finish, GemstoneId, MaterialId } from './materials'
+import { DEFAULT_PHOTO, type PhotoSettings } from './photo'
 import type { MeshData } from './meshData'
 import { DEFAULT_SHELL, type Arch, type Numbering, type Regions, type ShellSettings } from './regions'
 
@@ -26,9 +28,13 @@ export interface SceneObject {
   regions: Regions | null
   /** stones, prongs and text on this object */
   setting: Setting | null
+  /** own look of this object; null = as its material */
+  finish: Finish | null
+  /** set on the enlarged copy that is printed and cast */
+  pattern: Pattern | null
 }
 
-export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section' | 'stones' | 'prongs' | 'text'
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section' | 'stones' | 'prongs' | 'text' | 'cast' | 'photo'
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
 
 export interface TeethTool {
@@ -81,7 +87,7 @@ export interface TextTool {
   selected: string | null; /** letter being adjusted */ letter: number | null
 }
 
-export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number] }
+export interface Measurement { id: string; a: [number, number, number]; b: [number, number, number]; /** way along the surface */ path?: [number, number, number][]; length?: number }
 export interface Preview { meshes: MeshData[]; matrix: number[]; hidden: string[]; key: string; volumeBefore: number | null }
 export interface Toast { id: number; kind: 'info' | 'error' | 'ok'; text: string; actions?: { label: string; run: () => void }[] }
 export interface JobState { label: string; progress: number; message: string; cancel: (() => void) | null }
@@ -153,6 +159,11 @@ interface State {
   shaped: Record<string, Shaped>
   measurements: Measurement[]
   measureSnap: boolean
+  measureSurface: boolean
+  casting: CastingTool
+  castResult: CastingResult | null
+  gemstone: GemstoneId
+  photo: PhotoSettings
   preview: Preview | null
   /** rigid transform given to the first import, so that later files from the same scan line up */
   placement: number[] | null
@@ -188,7 +199,7 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
   prongTool: { tool: 'place', d: 0.4, h: 0.2, selected: [] },
   textTool: { kind: 'text', text: 'GRAND', font: 'bundled:Anton.ttf', contours: null, logoName: '', picture: null, size: 2, spacing: 0, height: 0.3, raised: true,
     even: 0.4, invert: false, threshold: 0.5, selected: null, letter: null },
-  fonts: [], check: null, shaped: {}, measurements: [], measureSnap: false, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
+  fonts: [], check: null, shaped: {}, measurements: [], measureSnap: false, measureSurface: false, casting: loadWorkshop(), castResult: null, gemstone: 'moissanite', photo: DEFAULT_PHOTO, preview: null, placement: null, projectName: null, revision: 0, savedRevision: 0,
   job: null, toasts: [], dialog: null, panels: { right: true, left: true }, history: { past: [], future: [] },
 })))
 

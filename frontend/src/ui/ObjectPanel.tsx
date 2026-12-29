@@ -40,7 +40,7 @@ export function ObjectPanel() {
         </div>
         <Row label="Surface area"><span className="value">{mm(s.area, 1)} mm²</span></Row>
         <Row label="Volume">{s.open ? <span className="hint">open surface, no volume</span> : <span className="value">{mm(s.volume, 1)} mm³</span>}</Row>
-        <Row label="Material"><select aria-label="Material" value={o.material} onChange={(ev) => update('Material', ids, { material: ev.target.value as MaterialId })}>
+        <Row label="Material"><select aria-label="Material" value={o.material} onChange={(ev) => update('Material', ids, { material: ev.target.value as MaterialId, finish: null })}>
           {Object.entries(MATERIALS).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}</select></Row>
         <Toggle label="Show flat triangles" checked={o.flat} onChange={(flat) => update('Shading', ids, { flat })} />
       </Section>

@@ -1,0 +1,45 @@
+name: Windows app
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [backend/**, frontend/**, packaging/**, requirements.txt, .github/workflows/windows-app.yml]
+permissions:
+  contents: read
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: requirements*.txt }
+      - run: npm ci && npm run build
+        working-directory: frontend
+        shell: cmd
+      - run: python -m pip install -r requirements.txt pyinstaller==6.*
+      - run: python -m PyInstaller packaging/GrandCouerCAD.spec --noconfirm
+      - name: Start the program and make a grill with it
+        run: python packaging/smoke.py dist/GrandCouerCAD/GrandCouerCAD.exe
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc packaging\installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install it, start it, and remove it again
+        shell: pwsh
+        run: |
+          Start-Process dist\GrandCouerCAD-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Grand Couer CAD"
+          python packaging/smoke.py "$app\GrandCouerCAD.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          if (Test-Path "$app\GrandCouerCAD.exe") { throw "The uninstaller left the program behind" }
+      - uses: actions/upload-artifact@v4
+        with: { name: GrandCouerCAD-Setup, path: dist/GrandCouerCAD-Setup.exe, compression-level: 0, retention-days: 90 }

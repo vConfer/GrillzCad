@@ -340,7 +340,7 @@ export async function buildSetting() {
   const old = get().objects.find((x) => x.setting?.done?.from === o.id && x.mesh?.version === 0 && !x.locked)
   const g = o.regions
   const regions: Regions | null = g?.kind === 'shell' ? { ...g, report: g.report && { ...g.report, wall_min: undefined, wall_typical: undefined, volume_mm3: r.report.volume, pieces: r.report.pieces } } : null
-  const made = make({ name: old?.name ?? uniqueName(`${o.name} set`), mesh: r.mesh, matrix: o.matrix, material: o.material, regions, parent: o.parent,
+  const made = make({ name: old?.name ?? uniqueName(`${o.name} set`), mesh: r.mesh, matrix: o.matrix, material: o.material, finish: o.finish, regions, parent: o.parent,
     setting: { ...st, done: { from: o.id, report: r.report, gem, seat, beads } } })
   commit('Build the metal', (list) => [...patch([o.id], { visible: false })(list.filter((x) => x.id !== old?.id)), made], [made.id])
   const c = r.report.check, cuts = c ? c.through + c.thin : 0

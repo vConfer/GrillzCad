@@ -7,6 +7,8 @@ import type { FalloffCurve } from '../sculpt/falloff'
 import { sampleStamp, type StampAlpha, type StampKind } from '../sculpt/stamps'
 import { FitPanel, SectionPanel } from './FitPanels'
 import { ProngsPanel, StonesPanel, TextPanel } from './JewelryPanels'
+import { CastingPanel } from './CastingPanel'
+import { PhotoPanel } from './PhotoPanel'
 import { CurvePanel, CutPanel, GrillPanel, TeethPanel } from './DentalPanels'
 import { mm, Row, Section, Segmented, Slider, Toggle } from './controls'
 
@@ -22,6 +24,8 @@ export function ToolPanel() {
   if (mode === 'cut') return <CutPanel />
   if (mode === 'fit') return <FitPanel />
   if (mode === 'section') return <SectionPanel />
+  if (mode === 'cast') return <CastingPanel />
+  if (mode === 'photo') return <PhotoPanel />
   if (mode === 'stones') return <StonesPanel />
   if (mode === 'prongs') return <ProngsPanel />
   if (mode === 'text') return <TextPanel />
@@ -213,15 +217,16 @@ function SlicePanel() {
 }
 
 function MeasurePanel() {
-  const list = useStore((s) => s.measurements), snap = useStore((s) => s.measureSnap)
+  const list = useStore((s) => s.measurements), snap = useStore((s) => s.measureSnap), along = useStore((s) => s.measureSurface)
   return (
     <Section id="measure" title="Digital caliper">
-      <p className="hint">Click two points on a surface. The distance is a straight line in millimetres.</p>
+      <p className="hint">Click two points on a surface. The distance is in millimetres.</p>
+      <Segmented label="Way" value={along ? 1 : 0} onChange={(v) => set({ measureSurface: !!v })} options={[{ value: 0, label: 'Straight' }, { value: 1, label: 'Along the surface' }]} />
       <Toggle label="Snap to mesh points" checked={snap} onChange={(measureSnap) => set({ measureSnap })} />
       {list.length > 0 && <table className="measures"><thead><tr><th>Distance</th><th>ΔX</th><th>ΔY</th><th>ΔZ</th><th /></tr></thead><tbody>
         {list.map((m) => {
           const d = m.b.map((x, i) => Math.abs(x - m.a[i]))
-          return <tr key={m.id}><td><b>{mm(Math.hypot(...d), 3)}</b></td>{d.map((x, i) => <td key={i}>{mm(x)}</td>)}
+          return <tr key={m.id}><td><b title={m.length === undefined ? undefined : `Along the surface. Straight: ${mm(Math.hypot(...d), 3)} mm`}>{m.length !== undefined && '⌒ '}{mm(m.length ?? Math.hypot(...d), 3)}</b></td>{d.map((x, i) => <td key={i}>{mm(x)}</td>)}
             <td><button className="icon mini" aria-label="Remove measurement" onClick={() => set({ measurements: list.filter((x) => x.id !== m.id) })}>×</button></td></tr>
         })}</tbody></table>}
       {list.length > 0 && <div className="buttons"><button onClick={() => set({ measurements: [] })}>Remove all</button></div>}
