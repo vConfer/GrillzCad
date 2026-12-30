@@ -1,6 +1,6 @@
 import {
   Axis3d, Eraser, FoldVertical, Hand, Maximize2, MousePointer2, Move, Paintbrush, Plus, RotateCw, Ruler,
-  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask, ScanSearch, PanelLeftDashed, Diamond, Grip, Type, Scale3d, Aperture,
+  Shrink, Slice, Sparkles, SquaresSubtract, Stamp, UnfoldHorizontal, Layers2, Waves, Component, Gem, Spline, Lasso, Expand, Minimize2, Scissors, VenetianMask, ScanSearch, PanelLeftDashed, Diamond, Grip, Type, Scale3d, Aperture, Crown,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { set, useStore, type Mode } from '../core/store'
@@ -25,6 +25,7 @@ const DENTAL: typeof TOOLS = [
   { mode: 'section', label: 'Section', key: 'V', icon: PanelLeftDashed },
 ]
 const JEWELRY: typeof TOOLS = [
+  { mode: 'design', label: 'Design', key: 'Y', icon: Crown },
   { mode: 'stones', label: 'Stones', key: 'D', icon: Diamond },
   { mode: 'prongs', label: 'Prongs', key: 'P', icon: Grip },
   { mode: 'text', label: 'Text', key: 'L', icon: Type },

@@ -26,7 +26,7 @@ export function uniqueName(base: string, objects = get().objects) {
 
 export const make = (o: Partial<SceneObject> & { name: string }): SceneObject => ({
   id: newId(), type: 'mesh', parent: null, visible: true, locked: false, matrix: IDENTITY, material: 'clay', flat: false,
-  mesh: null, regions: null, setting: null, finish: null, pattern: null, ...o,
+  mesh: null, regions: null, setting: null, finish: null, pattern: null, design: null, ...o,
 })
 
 /** The arrays are referenced, not copied: runOp packs them before it first waits. */

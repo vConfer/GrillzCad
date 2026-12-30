@@ -20,6 +20,7 @@ from backend.geometry import creases, refine, repair, sdf, topology
 from backend.geometry.segmentation import Surface
 
 INNER, RIM = 1, 2          # vertex labels of the result; 0 is the free outer surface
+CUT = 3                    # the walls of openings cut through the front, see designs.py
 
 
 class ShellError(ValueError):

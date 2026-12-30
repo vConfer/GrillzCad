@@ -102,7 +102,8 @@ class Chart:
         else:
             z = z - self._at(np.asarray(anchor, float), z)
         self.uv = np.stack([z.real, z.imag], 1)
-        self.flipped = float((flat <= 0).mean())
+        size = np.linalg.norm(area, axis=1)
+        self.flipped = float(size[flat <= 0].sum() / max(size.sum(), 1e-12))        # share of the surface, not of the triangles
         with np.errstate(divide="ignore", invalid="ignore"):
             self.stretch = np.abs(flat / np.linalg.norm(area, axis=1) - 1)
         self._raster(even)

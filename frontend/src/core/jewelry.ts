@@ -360,6 +360,7 @@ export function backToLayout(id: string) {
 export async function thickenGrill(thickness: number) {
   const o = metal(), scan = scanOf(o)
   if (!o || o.regions?.kind !== 'shell') return
+  if (o.design) return toast('info', 'Thicken the plain grill, then make the design again.')
   const { settings, covered } = o.regions
   if (!scan || !settings || !covered?.length) return toast('info', 'This grill was not made here from a scan. Thicken it with Hollow or thicken under Object, or use smaller stones.')
   if (o.mesh.version > 0 && !confirm('The outside of this grill was sculpted. Building it again loses that. Go on?')) return

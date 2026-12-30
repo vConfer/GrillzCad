@@ -16,7 +16,7 @@ import importlib
 
 import numpy as np
 
-MODULES = ("files", "mesh_tools", "booleans", "shapes", "dental", "offsets", "fitting", "jewelry", "manufacturing")
+MODULES = ("files", "mesh_tools", "booleans", "shapes", "dental", "offsets", "fitting", "jewelry", "designs", "manufacturing")
 _REGISTRY = {}
 
 

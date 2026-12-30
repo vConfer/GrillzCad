@@ -12,6 +12,7 @@ import { DEFAULT_PHOTO, type PhotoSettings } from './photo'
 import type { MeshData } from './meshData'
 import { DEFAULT_SHELL, type Arch, type Numbering, type Regions, type ShellSettings } from './regions'
 import type { StoneChart } from './chart'
+import type { DesignTool, GrillDesign } from './designs'
 
 export interface SceneObject {
   id: string
@@ -33,9 +34,11 @@ export interface SceneObject {
   finish: Finish | null
   /** set on the enlarged copy that is printed and cast */
   pattern: Pattern | null
+  /** set on a grill with custom tooth faces: what it was made from */
+  design: GrillDesign | null
 }
 
-export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section' | 'stones' | 'prongs' | 'text' | 'cast' | 'photo'
+export type Mode = 'select' | 'translate' | 'rotate' | 'scale' | 'sculpt' | 'measure' | 'slice' | 'boolean' | 'teeth' | 'grill' | 'curve' | 'cut' | 'fit' | 'section' | 'design' | 'stones' | 'prongs' | 'text' | 'cast' | 'photo'
 export type BooleanKind = 'union' | 'subtract' | 'intersect' | 'split'
 
 export interface TeethTool {
@@ -155,6 +158,7 @@ interface State {
   beads: Beads
   stoneTool: StoneTool
   prongTool: ProngTool
+  designTool: DesignTool
   chart: StoneChart | null
   chartOpen: boolean
   textTool: TextTool
@@ -200,7 +204,7 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
     hideScan: false, paint: false, radius: 1.2, relief: 0.05 },
   fitResult: null, undercutResult: null, section: { kind: 'upright', angle: 0, at: [0, 0, 0], clip: true, flip: false },
   gem: GEMS.ideal.gem, seat: DEFAULT_SEAT, beads: DEFAULT_BEADS,
-  stoneTool: { tool: 'select', diameter: 1.3, area: 'teeth', pattern: 'pave', margin: 0.2, angle: 0, radius: 2, selected: [], raised: true, gaps: true, smallest: 0.8, thick: true }, chart: null, chartOpen: false,
+  stoneTool: { tool: 'select', diameter: 1.3, area: 'teeth', pattern: 'pave', margin: 0.2, angle: 0, radius: 2, selected: [], raised: true, gaps: true, smallest: 0.8, thick: true }, designTool: { of: null, picked: [], teeth: {}, spots: {} }, chart: null, chartOpen: false,
   prongTool: { tool: 'place', d: 0.4, h: 0.2, selected: [] },
   textTool: { kind: 'text', text: 'GRAND', font: 'bundled:Anton.ttf', contours: null, logoName: '', picture: null, size: 2, spacing: 0, height: 0.3, raised: true,
     even: 0.4, invert: false, threshold: 0.5, selected: null, letter: null },

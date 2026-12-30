@@ -7,7 +7,7 @@ import { chooseFile, toggleFullscreen } from './TopBar'
 import { lookFrom, type ViewName } from './ViewCube'
 
 const MODES: Record<string, Mode> = { q: 'select', w: 'translate', e: 'rotate', r: 'scale', s: 'sculpt', m: 'measure', b: 'boolean', x: 'slice',
-  t: 'teeth', g: 'grill', c: 'curve', k: 'cut', j: 'fit', v: 'section', d: 'stones', p: 'prongs', l: 'text', n: 'cast', u: 'photo' }
+  t: 'teeth', g: 'grill', c: 'curve', k: 'cut', j: 'fit', v: 'section', y: 'design', d: 'stones', p: 'prongs', l: 'text', n: 'cast', u: 'photo' }
 const SIDES: ViewName[] = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom']
 
 export function onKey(e: KeyboardEvent) {

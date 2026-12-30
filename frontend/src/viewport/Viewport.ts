@@ -20,7 +20,8 @@ import { kernelFor } from '../sculpt/kernels'
 import type { SculptKernel, SymmetryAxes } from '../sculpt/kernel'
 import { CameraController } from './CameraController'
 import { axisOf, footing, gapTo, newStone, paintStones, type Setting, type Stone, type V3 } from '../core/gems'
-import { editSetting, keepBeads, metal, placeItem, setStoneTool, setTextTool, settingOf, fillStones } from '../core/jewelry'
+import { editSetting, keepBeads, metal, placeItem, setStoneTool, setTextTool, settingOf, fillStones, scanOf } from '../core/jewelry'
+import { clickDesign, plainOf } from '../core/designs'
 import { JewelLayer } from './jewels'
 import { PhotoRenderer } from './photo'
 import { castingTint, CASTING_COLORS, currentCasting } from '../core/casting'
@@ -154,7 +155,7 @@ export class Viewport {
     watch((s) => s.objects, () => { this.syncObjects(); this.syncTools() })
     watch((s) => s.preview, () => { this.syncPreview(); this.syncObjects() })
     for (const pick of [(s: any) => s.selection, (s: any) => s.mode, (s: any) => s.gizmoSpace, (s: any) => s.snap,
-      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth, (s: any) => s.fit]) {
+      (s: any) => s.symmetry, (s: any) => s.slice, (s: any) => s.revision, (s: any) => s.brush, (s: any) => s.brushes, (s: any) => s.teeth, (s: any) => s.designTool, (s: any) => s.fit]) {
       watch(pick, () => this.syncTools())
     }
     for (const pick of [(s: any) => s.objects, (s: any) => s.revision, (s: any) => s.gem, (s: any) => s.gemstone, (s: any) => s.photo.scans, (s: any) => s.mode]) watch(pick, () => { this.photoStale = true; this.syncJewels() })
@@ -693,6 +694,10 @@ export class Viewport {
     if (mode === 'curve' && h) return this.addCurvePoint(h)
     if (mode === 'teeth' && h && this.pickTooth(h)) return
     if (mode === 'stones' || mode === 'prongs' || mode === 'text') return this.clickJewel(e, h)
+    if (mode === 'design') {
+      if (h?.object.mesh && h.object.regions?.kind !== 'teeth') { if (activeMesh()?.id !== h.object.id) set({ selection: [h.object.id] }); clickDesign(h.object, h.point, e.shiftKey || e.ctrlKey || e.metaKey) }
+      return
+    }
     if (mode === 'section') { if (h) this.sectionAt(h); return }
     const many = e.shiftKey || e.ctrlKey || e.metaKey || mode === 'boolean'
     if (!h) { if (!many && ['select', 'translate', 'rotate', 'scale'].includes(mode)) set({ selection: [] }); return }
@@ -1345,12 +1350,12 @@ export class Viewport {
 
   /** Tooth numbers in pixels, for the teeth that face the camera. */
   toothLabels(): { x: number; y: number; text: string; picked: boolean }[] {
-    const s = get(), o = activeMesh(s), r = teethOf(o)
-    if (!o || !r || !(s.mode === 'teeth' || s.mode === 'grill') || !this.shown.get(o.id)?.node.visible) return []
-    const m = new Matrix4().fromArray(o.matrix), picked = pickedTeeth(o, s.teeth), forward = this.controls.forward()
+    const s = get(), chosen = activeMesh(s), o = s.mode === 'design' ? scanOf(plainOf(chosen)) : chosen, r = teethOf(o)
+    if (!o || !r || !(s.mode === 'teeth' || s.mode === 'grill' || s.mode === 'design') || !this.shown.get(chosen!.id)?.node.visible) return []
+    const m = new Matrix4().fromArray(o.matrix), only = s.mode === 'design' && chosen?.regions?.kind === 'shell' ? chosen.regions.covered : null, picked = only ? s.designTool.picked : pickedTeeth(o, s.teeth), forward = this.controls.forward()
     return labelSpots(o.mesh).flatMap((spot) => {
       const t = r.teeth.find((x) => x.label === spot.label)
-      if (!t) return []
+      if (!t || (only && !only.includes(t.label))) return []
       const n = new Vector3(...spot.normal).transformDirection(m)
       if (n.dot(forward) > 0.35) return []
       const at = new Vector3(...spot.center).applyMatrix4(m), [x, y] = this.screen(at)

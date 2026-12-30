@@ -44,6 +44,8 @@ export function App() {
 
 function Center() {
   const chart = useStore((s) => s.chartOpen && (s.mode === 'stones' || s.mode === 'prongs'))
+  const was = useRef(chart)
+  useEffect(() => { if (was.current !== chart) { was.current = chart; requestAnimationFrame(() => requestAnimationFrame(() => viewport()?.focus())) } }, [chart]) // the view above it has another shape
   return <div className={`center ${chart ? 'with-chart' : ''}`}><Stage />{chart && <StoneChartPanel />}</div>
 }
 

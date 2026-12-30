@@ -1,6 +1,7 @@
 /** Saving, opening, autosave and recovery. A project is one .gcad file with every mesh and setting. */
 import { api } from './api'
 import { isBusy, job } from './actions'
+import { NO_DESIGN } from './designs'
 import { createMesh } from './meshFactory'
 import { pack, unpack, type Arrays } from './protocol'
 import { get, set, toast, type SceneObject } from './store'
@@ -42,14 +43,14 @@ async function restore(data: ArrayBuffer, recovered: boolean) {
   if (meta.format > FORMAT) throw new Error('This project was saved by a newer version of Grand Couer CAD.')
   const objects: SceneObject[] = []
   for (const o of meta.objects) {
-    objects.push({ ...o, regions: o.regions ?? null, setting: o.setting ?? null, finish: o.finish ?? null, pattern: o.pattern ?? null, mesh: o.mesh === null ? null : await createMesh(arrays[`v${o.mesh}`] as Float32Array,
+    objects.push({ ...o, regions: o.regions ?? null, setting: o.setting ?? null, finish: o.finish ?? null, pattern: o.pattern ?? null, design: o.design ?? null, mesh: o.mesh === null ? null : await createMesh(arrays[`v${o.mesh}`] as Float32Array,
       arrays[`f${o.mesh}`] as Uint32Array, arrays[`mask${o.mesh}`] as Float32Array | undefined, arrays[`labels${o.mesh}`] as Uint8Array | undefined) })
   }
   set((s) => ({
     objects, selection: [], mode: 'select', preview: null, curve: null, outline: null, projectName: meta.name, shell: { ...s.shell, ...meta.shell }, fit: { ...s.fit, grill: null, scan: null, ...meta.fit }, fitResult: null, undercutResult: null, symmetry: meta.symmetry,
     brushes: { ...s.brushes, ...meta.brushes }, placement: meta.placement, measurements: meta.measurements ?? [],
     gem: { ...s.gem, ...meta.jewelry?.gem }, seat: { ...s.seat, ...meta.jewelry?.seat }, beads: { ...s.beads, ...meta.jewelry?.beads }, stoneTool: { ...s.stoneTool, ...meta.jewelry?.stoneTool },
-    prongTool: { ...s.prongTool, ...meta.jewelry?.prongTool }, textTool: { ...s.textTool, ...meta.jewelry?.textTool }, check: null, shaped: {},
+    prongTool: { ...s.prongTool, ...meta.jewelry?.prongTool }, textTool: { ...s.textTool, ...meta.jewelry?.textTool }, check: null, shaped: {}, chart: null, designTool: NO_DESIGN,
     gemstone: meta.look?.gemstone ?? s.gemstone, photo: { ...s.photo, ...meta.look?.photo }, castResult: null,
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: recovered ? -1 : s.revision + 1, dialog: null,
   }))
@@ -73,7 +74,7 @@ export const openFile = (f: File) => job(`Opening ${f.name}`, async () => restor
 export const recoverAutosave = () => job('Recovering', async () => restore(await api.loadAutosave(), true))
 
 export function newProject() {
-  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, fitResult: null, undercutResult: null, check: null, castResult: null, shaped: {}, projectName: null, placement: null, measurements: [],
+  set((s) => ({ objects: [], selection: [], mode: 'select', preview: null, curve: null, outline: null, fitResult: null, undercutResult: null, check: null, castResult: null, shaped: {}, chart: null, designTool: NO_DESIGN, projectName: null, placement: null, measurements: [],
     history: { past: [], future: [] }, revision: s.revision + 1, savedRevision: s.revision + 1, dialog: null }))
   void api.dropAutosave().catch(() => {})
 }

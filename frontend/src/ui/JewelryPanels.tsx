@@ -143,7 +143,7 @@ function CheckSection({ o, setting }: { o: SceneObject | null; setting: Setting 
         {few ? 'The metal is thinner at edges and grooves. Move these stones or leave them out.' : <>These stones need a wall of about {mm(r.wall_needed!)} mm; it is {mm(r.wall_typical!)} mm. Use smaller stones, raise the table, or a thicker grill.</>}
         <span className="notice-actions"><button onClick={() => which((i) => c.left[i] < seat.floor - 0.005)}>Select them</button>
           {few && <button onClick={() => removeStones(misfits(o!))}>Leave them out</button>}
-          {!few && shell?.settings && shell.covered && target > shell.settings.thickness && target <= 2.5 && <button disabled={busy} onClick={() => void thickenGrill(target)}>Rebuild grill at {mm(target)} mm</button>}</span>
+          {!few && shell?.settings && shell.covered && !o?.design && target > shell.settings.thickness && target <= 2.5 && <button disabled={busy} onClick={() => void thickenGrill(target)}>Rebuild grill at {mm(target)} mm</button>}</span>
       </div> : <p className="hint">Every seat leaves at least {mm(seat.floor)} mm of metal.</p>}
       {r.close > 0 && <div className="notice">{r.overlap ? `${r.overlap} seats cut into each other.` : `${r.close} seats are closer together than ${mm(seat.metal)} mm.`}
         <span className="notice-actions"><button onClick={() => which((i) => c.between[i] < seat.metal - 0.02)}>Select them</button>

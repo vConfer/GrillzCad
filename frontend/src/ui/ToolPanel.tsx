@@ -6,6 +6,7 @@ import { BRUSH_INFO, stampHeight, type BrushSettings } from '../sculpt/brushes'
 import type { FalloffCurve } from '../sculpt/falloff'
 import { sampleStamp, type StampAlpha, type StampKind } from '../sculpt/stamps'
 import { FitPanel, SectionPanel } from './FitPanels'
+import { DesignPanel } from './DesignPanel'
 import { ProngsPanel, StonesPanel, TextPanel } from './JewelryPanels'
 import { CastingPanel } from './CastingPanel'
 import { PhotoPanel } from './PhotoPanel'
@@ -26,6 +27,7 @@ export function ToolPanel() {
   if (mode === 'section') return <SectionPanel />
   if (mode === 'cast') return <CastingPanel />
   if (mode === 'photo') return <PhotoPanel />
+  if (mode === 'design') return <DesignPanel />
   if (mode === 'stones') return <StonesPanel />
   if (mode === 'prongs') return <ProngsPanel />
   if (mode === 'text') return <TextPanel />

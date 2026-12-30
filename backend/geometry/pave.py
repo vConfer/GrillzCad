@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 from backend.geometry import topology
 from backend.geometry.charts import Chart, ChartError, largest_piece
 from backend.geometry.segmentation import Surface
-from backend.geometry.shell import INNER
+from backend.geometry.shell import CUT, INNER
 
 TOLERANCE = 0.004
 
@@ -47,7 +47,7 @@ def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.1):
     for t, o in zip(teeth, whole):
         out[near == t] = o
     facing = np.einsum("ij,ij->i", n, out)
-    free = labels != INNER if labels is not None and labels.any() else np.ones(len(v), bool)
+    free = ~np.isin(labels, (INNER, CUT)) if labels is not None and labels.any() else np.ones(len(v), bool)
     front = surf.smooth((free & (facing > lean)).astype(float), 3) > 0.5
     return {int(t): _piece(f, front & free & (near == t)) for t in teeth if (front & free & (near == t)).sum() > 30}
 
@@ -71,7 +71,7 @@ def around(v, f, labels, seed, fold=0.75, radius=30.0):
     start = np.linalg.norm(v - seed, axis=1).argmin()
     ok = (hollow < fold) & (n @ n[start] > 0.3) & (np.linalg.norm(v - seed, axis=1) < radius)
     if labels is not None:
-        ok &= labels != INNER
+        ok &= ~np.isin(labels, (INNER, CUT))
     sel = f[ok[f].all(axis=1)]
     if not len(sel):
         return sel
@@ -346,6 +346,51 @@ def outline_rows(field, angle=0.0):
     return _top_up(field, q)
 
 
+def windows(chart, least=1.0):
+    """The openings of an open face: gaps of at least `least` mm2 inside the area. None when there are none."""
+    part, count = ndimage.label(~chart.mask)
+    if count < 2:
+        return None
+    size = np.bincount(part.ravel()) * chart.pitch ** 2
+    ok = size >= least
+    ok[0] = False
+    ok[np.unique(np.r_[part[0], part[-1], part[:, 0], part[:, -1]])] = False
+    return ok[part] if ok.any() else None
+
+
+def ring(field, hole):
+    """
+    One even row around an opening, as close to it as all of its stones allow. Returns points and the
+    share of the row that has room for stones of this size.
+    """
+    from skimage.measure import find_contours
+    c, p = field.chart, field.pitch
+    far = ndimage.gaussian_filter(ndimage.distance_transform_edt(~hole) * c.pitch, 0.35 / c.pitch)
+    best = (0.0, np.zeros((0, 2)))
+    for level in field.margin + np.arange(0, 1.01, 0.1):
+        rows, fits, length = [], 0.0, 0.0
+        for line in find_contours(far, level):
+            q = c.lo + line * c.pitch
+            if len(q) < 8 or not np.allclose(line[0], line[-1]):
+                continue
+            g = field.at(q)
+            at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g, axis=0), axis=1))]
+            n = int(at[-1] / (p * 1.012))
+            if n < 3:
+                continue
+            fits += (field.read(q)[3] > -0.02).mean() * at[-1]
+            length += at[-1]
+            tries = []
+            for shift in np.arange(10) / 10:
+                stops = (np.arange(n) + shift) * at[-1] / n
+                x = np.stack([np.interp(stops, at, q[:, k]) for k in range(2)], 1)
+                tries.append((int((field.read(x)[3] > -0.02).sum()), -len(tries), x))
+            rows.append(max(tries, key=lambda t: t[:2])[2])
+        if length and fits / length > best[0] + 0.02:
+            best = (fits / length, np.vstack(rows))
+    return best[1], best[0]
+
+
 PATTERNS = {"pave": straight, "loose": staggered, "rows": rows, "outline": outline_rows}
 
 
@@ -442,16 +487,18 @@ def cover(v, f, sizes, gem, seat, margin, pattern="pave", angle=0.0, stay=None, 
         gp, gd = gp[near], list(np.asarray(gd)[near])
     fields = {}
 
-    def lay(i, d):
+    shift = 0
+
+    def lay(i, d, full=True):
         """Stones of size i among those in gp, gd."""
         blocked = (gp2, np.array([seat.radius(x) for x in gd2]) + seat.radius(d) + seat.metal) if len(gp2) else None
         field = fields.get(i)
         if field is None:
             field = fields[i] = Field(chart, d, seat.girdle_depth(d, gem), 2 * seat.radius(d) + seat.metal, margin + seat.radius(d), blocked)
             if suit is not None:
-                field.limit(suit.distance(i))
+                field.limit(suit.distance(i + shift))
         field.blocked = blocked
-        if field.room.max() <= 0:
+        if field.room.max() <= 0 or not full:
             return []
         if i:
             return [field.allowed(_snug(field))]
@@ -460,7 +507,24 @@ def cover(v, f, sizes, gem, seat, margin, pattern="pave", angle=0.0, stay=None, 
         return [PATTERNS["loose" if pattern == "pave" else pattern](field, np.radians(angle))]
 
     gp2, gd2, best = gp, gd, None
-    starts = [q for q in lay(0, sizes[0]) if len(q)] or [np.zeros((0, 2))]
+    hole = windows(chart)
+    first = None
+    if hole is not None:                                          # a frame gets one clean row, in the largest size that goes all round
+        for i, d in enumerate(sizes):
+            lay(i, d, False)
+            q, share = ring(fields[i], hole)
+            if len(q) and (first is None or share > first[0] + 0.1):
+                first = (share, i, q)
+            if share > 0.9:
+                break
+    if first is not None:
+        sizes = sizes[first[1]:]
+        fields = {i - first[1]: x for i, x in fields.items() if i >= first[1]}
+        shift = first[1]
+        starts = [fields[0].allowed(first[2])]
+    else:
+        shift = 0
+        starts = [q for q in lay(0, sizes[0]) if len(q)] or [np.zeros((0, 2))]
     for start in starts:
         q_all, d_all, gp2, gd2 = np.zeros((0, 2)), np.zeros(0), gp, gd
         for i, d in enumerate(sizes):

@@ -1,7 +1,7 @@
 /**
  * End-to-end check of the built app in a real browser: backend, worker, WebGL and UI together.
  *   1. npm run build            2. python -m backend --no-browser --port 8799   (use a scratch GCAD_DATA_DIR)
- *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry|casting|photo]
+ *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry|design|casting|photo]
  * The parts are independent and can run at the same time.
  * Needs Playwright (npm i -D playwright && npx playwright install chromium).
  */
@@ -14,7 +14,7 @@ const url = process.argv[2] ?? 'http://127.0.0.1:8799', shots = process.argv[3]
 const runs = (part) => !process.argv[4] || process.argv[4] === part
 if (shots) mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-const page = await browser.newPage({ viewport: ['sculpting', 'photo'].includes(process.argv[4]) ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry', 'casting'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+const page = await browser.newPage({ viewport: ['sculpting', 'photo'].includes(process.argv[4]) ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry', 'design', 'casting'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 const problems = []
 page.setDefaultTimeout(12_000)
 page.on('pageerror', (e) => problems.push(String(e)))
@@ -621,6 +621,152 @@ try {
     await select('Grill')
     await page.keyboard.press('l')
     await page.locator('.stack button', { hasText: 'dot' }).waitFor()
+  })
+  }
+  if (runs('design')) {
+  const press = async (name) => { await btn(name).click(); await idle() }
+  const radio = (name) => page.getByRole('radio', { name, exact: true }).first().click()
+  const total = async () => (await page.locator('.row', { hasText: 'Total' }).count()) ? row('Total') : 0
+  /** The saved chart, and where its places are on the screen while the whole chart is shown. */
+  const chart = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download'), btn('Save the chart').click()])
+    const svg = readFileSync(await d.path(), 'utf8'), box = await page.locator('.sheet canvas').boundingBox()
+    const teeth = [...svg.matchAll(/<path d="([^"]+)"/g)].map((m) => {
+      const p = m[1].split(/[MLZ]/).filter(Boolean).map((x) => x.trim().split(' ').map(Number)).map(([x, y]) => [x, -y]), xs = p.map((q) => q[0]), ys = p.map((q) => q[1])
+      return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), holes: m[1].split('M').length - 2 }
+    })
+    const x0 = Math.min(...teeth.map((t) => t.x0)), x1 = Math.max(...teeth.map((t) => t.x1)), y0 = Math.min(...teeth.map((t) => t.y0)) - 1.6, y1 = Math.max(...teeth.map((t) => t.y1))
+    const k = Math.max(2, Math.min((box.width - 24) / (x1 - x0), (box.height - 16) / (y1 - y0)))
+    const stones = [...svg.matchAll(/<circle cx="(\S+)" cy="(\S+)" r="(\S+)" fill="#\w+" stroke="#222"/g)].map((m) => ({ x: +m[1], y: -m[2], d: 2 * m[3] })).filter((c) => teeth.some((t) => c.x > t.x0 && c.x < t.x1 && c.y > t.y0 && c.y < t.y1))
+    return { teeth, stones, px: (x, y) => [box.x + box.width / 2 + (x - (x0 + x1) / 2) * k, box.y + box.height / 2 - (y - (y0 + y1) / 2) * k] }
+  }
+  const drag = async (a, b) => { await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); await page.mouse.move(...b, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(250) }
+  const middle = (t) => [(t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2]
+  await step('a grill on two teeth is laid flat', async () => {
+    if (await page.locator('.item').count()) await btn('New').click()
+    await btn('Try the sample arch').click()
+    await idle()
+    await page.keyboard.press('t')
+    await radio('Lower teeth')
+    await press('Find teeth')
+    await btn('Tooth 31').click()
+    await btn('Tooth 41').click({ modifiers: ['Shift'] })
+    await press('Build a grill')
+    await setField('Wall thickness value', 1.3)
+    await btn('Detail').click()
+    await setField('Detail value', 0.2)
+    await press('Create grill')
+    await select('Grill')
+    await page.keyboard.press('d')
+    await press('Edit on a 2D chart')
+    await page.waitForTimeout(500)
+    const c = await chart()
+    assert.equal(c.teeth.length, 2)
+    assert.equal(c.stones.length, 0)
+  })
+  let c
+  await step('stones placed on the chart stand on the grill', async () => {
+    c = await chart()
+    const [x, y] = middle(c.teeth[0])
+    await btn('Place on the chart').click()
+    await page.mouse.click(...c.px(x, y))
+    assert.equal(await total(), 1)
+    await page.mouse.click(...c.px(x + 0.6, y))
+    assert.equal(await total(), 1, 'a stone that overlaps is refused')
+    await btn('Row on the chart').click()
+    await drag(c.px(x - 2, y + 2), c.px(x + 2, y + 2))
+    const n = await total()
+    assert.ok(n >= 3 && n <= 5, `${n} stones with the row`)
+    c = await chart()
+    assert.equal(c.stones.length, n)
+    near(c.stones[0].x, x, 0.06, 'where the first stone stands')
+    await btn('Select on the chart').click()
+    await drag(c.px(x, y), c.px(x + 0.5, y - 1.2))
+    c = await chart()
+    const moved = c.stones[0]
+    near(moved.x, x + 0.5, 0.08, 'moved sideways')
+    near(moved.y, y - 1.2, 0.08, 'moved down')
+    await page.keyboard.press('Control+z')
+    near((await chart()).stones[0].y, y, 0.06, 'undo')
+    await shot('60-chart')
+  })
+  await step('a tooth is mirrored to its neighbour, cleared and erased', async () => {
+    const n = await total(), [x, y] = middle(c.teeth[0]), other = c.px(...middle(c.teeth[1]))
+    await page.mouse.click(...c.px(x + 1.6, y - 1))
+    await btn('Mirror to…').click()
+    await page.mouse.click(...other)
+    assert.equal(await total(), 2 * n)
+    await press('Clear')
+    assert.equal(await total(), n)
+    await btn('Erase on the chart').click()
+    await page.mouse.click(...c.px(x, y))
+    assert.ok(await total() < n)
+  })
+  await step('gaps are closed with smaller stones', async () => {
+    await page.getByLabel('Fill gaps with smaller stones').uncheck()
+    await press('Fill all teeth')
+    const one = await total()
+    await page.getByLabel('Fill gaps with smaller stones').check()
+    await press('Fill all teeth')
+    const all = await total(), sizes = await page.locator('.sizes button').count()
+    assert.ok(all > one * 1.05 && sizes > 1, `${one} stones of one size, ${all} in ${sizes} sizes`)
+    await page.locator('.row', { hasText: 'Least metal under a seat' }).waitFor({ timeout: 60_000 })
+    await page.getByText('Every seat leaves at least').waitFor()
+    await shot('61-filled')
+  })
+  await step('prongs are placed and moved on the chart', async () => {
+    await page.locator('.chart').getByRole('radio', { name: 'Prongs' }).click()
+    c = await chart()
+    const t = c.teeth[0], beads = async () => Number(/(\d+) by hand/.exec(await page.locator('.row', { hasText: 'Beads' }).first().innerText())[1])
+    assert.equal(await beads(), 0)
+    await btn('Place on the chart').click()
+    await page.mouse.click(...c.px(middle(t)[0], t.y0 + 0.7))
+    assert.equal(await beads(), 1)
+    await page.keyboard.press('Control+z')
+    assert.equal(await beads(), 0)
+  })
+  await step('an open face, and stones around its opening', async () => {
+    await page.keyboard.press('y')
+    await btn(/^Tooth 31: Plain/).click()
+    await btn('Open face').click()
+    await page.getByRole('button', { name: /for a row of/ }).click()
+    await btn(/^Tooth 41: Plain/).click()
+    await btn('Diamond cut').click()
+    await press('Make the design')
+    await btn('Update the design').waitFor()
+    assert.ok(parseFloat(await page.locator('.row', { hasText: 'Tooth 31' }).locator('.value').innerText()) > 3)
+    await shot('62-open-face')
+    await press('Fill the fronts with stones')
+    await page.waitForTimeout(500)
+    c = await chart()
+    assert.deepEqual(c.teeth.map((t) => t.holes > 0).sort(), [false, true])
+    const open = c.teeth.find((t) => t.holes), [x, y] = middle(open)
+    assert.ok(c.stones.filter((s) => s.x > open.x0 && s.x < open.x1).length > 8, 'stones on the frame')
+    assert.ok(c.stones.every((s) => Math.hypot(s.x - x, s.y - y) > s.d / 2), 'none in the opening')
+  })
+  await step('a design is changed, saved and opened again', async () => {
+    await page.keyboard.press('y')
+    await btn(/^Tooth 41: Diamond cut/).click()
+    await btn('Heart').click()
+    await setField('Longer by value', 2)
+    await press('Update the design')
+    assert.match(await page.locator('.row', { hasText: 'Tooth 41' }).innerText(), /open, [12]\.\d mm longer/)
+    assert.equal(await page.locator('.item', { hasText: 'design' }).count(), 1)
+    await shot('63-heart-and-fang')
+    await page.keyboard.press('Control+s')
+    await page.getByLabel('Project name').fill('e2e design')
+    await page.locator('dialog button.primary').click()
+    await idle()
+    await btn('New').click()
+    await page.getByText('Start with a scan or a grill').waitFor()
+    await page.keyboard.press('Control+o')
+    await page.locator('dialog').getByText('e2e design', { exact: true }).click()
+    await idle()
+    await select('Grill design')
+    await page.keyboard.press('y')
+    await btn(/^Tooth 41: Heart and fang/).waitFor()
+    await press('Plain grill')
+    await btn('Make the design').waitFor()
   })
   }
   if (runs('casting')) {
