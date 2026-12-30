@@ -96,7 +96,7 @@ Checked against known answers: thin walls and gaps, islands, hollows, the size o
 | 2D chart | All teeth flat in real proportions, edits stones and prongs with the 3D view following: select, move, place, paint, row, erase, fill, clear, copy, mirror; sizes by color; drawing in real size |
 | Designs | Per tooth: open face, bars, lattice, six window shapes, four textures, fangs; can be changed at any time; stones on unchanged teeth stay |
 
-On the real scan, wall 1.2 mm: 243 stones (200 of 1.3 mm, 43 from 0.8 to 1.2 mm) instead of 176, all seats with at least 0.30 mm below. The largest bare circle inside the rim is 1.15 mm wide. Filling takes about 25 s. Six open faces with a 2.2 mm frame take about 10 s and carry 136 stones. Both sets are one closed piece after building.
+On the real scan, wall 1.2 mm: 243 stones (200 of 1.3 mm, 43 from 0.8 to 1.2 mm) instead of 176, all seats with at least 0.30 mm below. The largest bare circle inside the rim is 1.15 mm wide. Filling takes about 25 s. Six open faces with a 2.2 mm frame take about 10 s and carry 135 stones. Both sets are one closed piece after building.
 Checked against known answers on a hollow ball with a 1 mm wall: frame width, open area, direction of the shapes, depth of textures, wall left, spacing of the row around an opening.
 
 ## Known limits

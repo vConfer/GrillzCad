@@ -5,6 +5,7 @@ import pytest
 
 from backend.geometry import manufacturing as mf
 from backend.geometry import topology
+from backend.geometry.fitting import wall_thickness
 from backend.geometry.solid import from_solid
 from backend.ops import GeometryError, run_op
 
@@ -109,3 +110,17 @@ def test_open_mesh_is_refused():
     v, f = fine(box([2, 2, 2], True))
     with pytest.raises(GeometryError, match="closed"):
         call("casting_check", (v, f[:-3]), {})
+
+
+def test_metal_behind_a_seat_has_the_limit_of_the_seat():
+    """The thin metal behind a seat reaches a little beside the stone; a plain thin place does not get that limit."""
+    plate = box([12, 12, 1.2], True).translate([0, 0, -0.6]).refine_to_length(0.12)
+    cone = m3.Manifold.cylinder(0.85, 0.3, 0.68, 48).translate([0, 0, -0.85])
+    groove = box([0.8, 6, 1.65], True).translate([4, 0, -1.2])            # leaves 0.375 mm, far from the stone
+    v, f = from_solid(plate - cone - groove)
+    wall = wall_thickness(v, f)
+    behind = mf.behind_seats(v, f, np.array([[0, 0, 0, 0, 0, 1.0, 0.68]]), wall)
+    thin = wall < 0.495
+    near = np.linalg.norm(v[:, :2], axis=1) < 1.5
+    assert (thin & near).any() and behind[thin & near].all()
+    assert (thin & ~near).any() and not behind[thin & ~near].any()

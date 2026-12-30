@@ -113,6 +113,36 @@ def at_seats(v, seats, around=0.05, reach=2.5):
     return out
 
 
+def behind_seats(v, f, seats, wall, slack=0.05, step=0.12):
+    """
+    Vertices whose metal ends at the seat of a stone: the back of the wall behind a seat, also a little beside
+    it, because the shortest way to a seat is a slanted one. A seat may leave less metal than a plain wall.
+    """
+    n = topology.face_normals(v, f)
+    a = v[f]
+    middle = a.mean(axis=1)
+    pts = []
+    tree = cKDTree(middle)
+    for q in seats:
+        p, axis, r = q[:3], q[3:6] / np.linalg.norm(q[3:6]), q[6]
+        k = np.array(tree.query_ball_point(p, 2 * r + 0.5), int)
+        if not len(k):
+            continue
+        d = a[k] - p
+        h = d @ axis
+        inside = (np.linalg.norm(d - h[..., None] * axis, axis=2) < r + 0.05).all(axis=1) & (h < 0.3).all(axis=1)
+        k = k[inside & (n[k] @ axis > -0.3)]                    # a cut looks outward, the back of the wall looks inward
+        for t in a[k]:                                          # the cone has long triangles, so points are spread over them
+            m = int(np.ceil(np.linalg.norm(t - np.roll(t, 1, axis=0), axis=1).max() / step))
+            i, j = np.meshgrid(np.arange(m + 1), np.arange(m + 1))
+            ok = i + j <= m
+            x, y = i[ok] / m, j[ok] / m
+            pts.append(t[0] + x[:, None] * (t[1] - t[0]) + y[:, None] * (t[2] - t[0]))
+    if not pts:
+        return np.zeros(len(v), bool)
+    return cKDTree(np.vstack(pts)).query(v, workers=-1)[0] <= wall + slack
+
+
 def cavities(v, f):
     """Closed hollows inside the metal: resin or wax cannot run out of them. Returns their volumes."""
     part = topology.face_components(f)

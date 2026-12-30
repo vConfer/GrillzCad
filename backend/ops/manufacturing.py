@@ -55,7 +55,7 @@ def casting_check(ctx, meta, arrays):
     seats = arrays.get("seats")                                 # rows: point on the metal, axis, radius; in object coordinates
     if seats is not None and len(seats):
         seats = np.asarray(seats, float).reshape(-1, 7)
-        limit[mf.at_seats(v, seats)] = _number(p, "seat_floor", 0.3, 0, 5)
+        limit[mf.at_seats(v, seats) | mf.behind_seats(v, f, seats, wall)] = _number(p, "seat_floor", 0.3, 0, 5)
         thin &= ~mf.at_seats(v, seats, around=0.3)              # the webs between stones have their own check when they are laid out
     codes[walls & (wall < limit - 0.005)] = mf.WALL
     codes[narrow & (codes == 0)] = mf.GAP

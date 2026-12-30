@@ -6,6 +6,7 @@ import pytest
 from backend.geometry import designs, pave, solid, topology
 from backend.geometry.charts import Chart
 from backend.geometry.gems import Gem, Seat
+from backend.geometry.intersections import self_intersections
 from backend.geometry.shell import CUT, INNER
 from backend.tests.test_api import client, matrix, run  # noqa: F401
 from backend.tests.test_jewelry import grill  # noqa: F401
@@ -68,6 +69,9 @@ def test_open_face_leaves_an_even_frame(dome, frame, soft):
     assert rep["open_mm2"] == pytest.approx(area, rel=0.12)           # a ball does not lie flat without stretch
     gone = topology.analyze(*dome[:2])["volume"] - a["volume"]
     assert gone == pytest.approx(area / R ** 2 * (R ** 3 - (R - WALL) ** 3) / 3, rel=0.12)
+    assert len(self_intersections(v, f)) == 0                         # no slivers along the cut
+    n = np.linalg.norm(v, axis=1)                                     # nothing on the front around the opening is taken for a cut
+    assert not (labels[(n > R - 0.005) & (v[:, 2] > 0) & (np.degrees(np.arccos(np.clip(v[:, 2] / n, -1, 1))) > 40)] == CUT).any()
     # the wall of the opening is marked, the fitting surface keeps its label, and the back is untouched
     assert (labels == CUT).sum() > 100 and (labels == INNER).sum() > 1000
     assert np.abs(np.linalg.norm(v[labels == INNER], axis=1) - (R - WALL)).max() < 0.03
@@ -152,8 +156,9 @@ def test_a_grill_gets_designs(client, grill):  # noqa: F811
     tall = lambda q, s: q[q[:, 0] * s > 0.8, 1].max()
     assert tall(v, side) - tall(g["v0"], side) == pytest.approx(3, abs=0.4) and tall(v, -side) == pytest.approx(tall(g["v0"], -side), abs=0.05)
     inner = r["labels0"] == INNER                             # the fit is untouched
-    from scipy.spatial import cKDTree
-    assert cKDTree(g["v0"][g["labels0"] == INNER]).query(v[inner])[0].max() < 0.02 and inner.sum() > 1000
+    import trimesh
+    was = trimesh.Trimesh(g["v0"], g["f0"], process=False)
+    assert trimesh.proximity.closest_point(was, v[inner][::4])[1].max() < 0.002 and inner.sum() > 1000
 
 
 def test_designs_without_a_scan(client, dome):

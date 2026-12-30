@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 
 from backend.geometry import jewelry, pave, refine, solid, topology
 from backend.geometry.charts import Chart, ChartError, largest_piece
+from backend.geometry.intersections import settle
 from backend.geometry.segmentation import Surface
 from backend.geometry.shell import CUT, INNER
 
@@ -387,16 +388,17 @@ def apply(v, f, labels, matrix, teeth, areas_of, floor=0.3, progress=lambda x, m
         progress(0.85, "Cutting")
         body = solid.to_solid(v, f)
         done = body - m3.Manifold.batch_boolean(tools, m3.OpType.Add)
-        parts = sorted(done.decompose(), key=lambda x: -x.volume())
+        rv, _ = solid.from_solid(done)                        # only what was there before keeps its label
+        d, j = cKDTree(v).query(rv, workers=-1)
+        raw = np.where(d < 2e-3, 0 if labels is None else labels[j], CUT)
+        # without the slivers along the cuts; that moves points a little, so the labels were taken before it
+        parts = sorted(done.simplify(1e-4).decompose(), key=lambda x: -x.volume())
         big = [x for x in parts if x.volume() > 0.4]
         if not big:
             raise DesignError("Nothing would be left of this grill.")
         nv, nf = solid.from_solid(m3.Manifold.batch_boolean(big, m3.OpType.Add) if len(big) > 1 else big[0])
-        if labels is not None:                                # only what was there before keeps its label
-            d, j = cKDTree(v).query(nv, workers=-1)
-            labels = np.where(d < 2e-3, labels[j], CUT)
-        else:
-            labels = np.where(cKDTree(v).query(nv, workers=-1)[0] < 2e-3, 0, CUT)
+        labels = raw[cKDTree(rv).query(nv, workers=-1)[1]]
+        nv, _ = settle(nv, nf)
         v, f = nv, nf
     return v, f, labels, report
 
