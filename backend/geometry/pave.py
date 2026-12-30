@@ -53,7 +53,9 @@ def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.1):
         if len(at):
             free[at[_hidden(v[at], o, float(np.median(surf.length)))]] = False
     front = surf.smooth((free & (facing > lean)).astype(float), 3) > 0.5
-    return {int(t): _body(v, _piece(f, front & free & (near == t))) for t in teeth if (front & free & (near == t)).sum() > 30}
+    # the frame of an open face is narrow all round and stays whole
+    opened = {int(t) for t in np.unique(near[labels == CUT])} if labels is not None else set()
+    return {int(t): (lambda a: a if t in opened else _body(v, a))(_piece(f, front & free & (near == t))) for t in teeth if (front & free & (near == t)).sum() > 30}
 
 
 def _hidden(v, out, edge):

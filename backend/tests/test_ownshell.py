@@ -136,3 +136,16 @@ def test_own_shell_api(client, six):  # noqa: F811
     turned = np.array(m["matrix"]).reshape(4, 4).T
     np.testing.assert_allclose(turned[:3, :3] @ up[:3, :3] @ [0, 1, 0], [0, 1, 0], atol=0.35)
     assert set(np.unique(a["labels1"])) - {0} == set(range(1, 7))
+
+
+def test_a_narrow_way_round_is_left_out_but_not_from_a_frame():
+    n = 81
+    x, y = np.meshgrid(np.linspace(0, 16, n), np.linspace(0, 8, n // 2 + 1), indexing="ij")
+    v = np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1)
+    k = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = k[:-1, :-1].ravel(), k[1:, :-1].ravel(), k[1:, 1:].ravel(), k[:-1, 1:].ravel()
+    f = np.vstack([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+    m = v[f].mean(axis=1)
+    f = f[(m[:, 0] < 8) | ((m[:, 1] > 3.4) & (m[:, 1] < 4.6)) | (m[:, 0] > 13)]         # 8 x 8, a strip, 3 x 8
+    left = v[pave._body(v, f)]
+    assert left[..., 0].max() < 10.5 and left[..., 0].min() == 0
