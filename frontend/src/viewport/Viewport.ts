@@ -197,7 +197,7 @@ export class Viewport {
     if (this.photoBusy || (!this.needsRender && !more)) return
     if (more) return this.photoStep()
     this.needsRender = false
-    if (this.jewelsStale) { this.jewelsStale = false; this.jewels.sync((o) => this.matrixOf(o), this.jewel && { id: this.jewel.o.id, setting: this.jewel.setting }) }
+    if (this.jewelsStale) { this.jewelsStale = false; this.jewels.sync((o) => this.matrixOf(o), this.jewel ? { id: this.jewel.o.id, setting: this.jewel.setting } : this.shown2d) }
     this.render()
   }
 
@@ -308,6 +308,9 @@ export class Viewport {
   }
 
   private jewelsStale = false
+  private shown2d: { id: string; setting: Setting } | null = null
+  /** A layout that is being changed on the 2D chart and not stored yet. */
+  showSetting(o: SceneObject | null, setting?: Setting) { if (o || this.shown2d) { this.shown2d = o && setting ? { id: o.id, setting } : null; this.syncJewels() } }
   private syncJewels() { this.jewelsStale = true; this.invalidate() }
 
   // ---- scene sync ------------------------------------------------------------------
@@ -942,7 +945,7 @@ export class Viewport {
     const toggle = (list: string[], id: string) => (many ? (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]) : [id])
     if (s.mode === 'stones') {
       const t = s.stoneTool
-      if (this.filling) { this.filling = false; this.canvas.style.cursor = 'default'; return void fillStones(k.p.toArray()) }
+      if (this.filling) { const use = this.filling; this.filling = null; this.canvas.style.cursor = 'default'; return use(k.p.toArray()) }
       const hit = this.pickStone(k)
       if (hit) return setStoneTool({ selected: toggle(t.selected, hit.id) })
       if (t.tool !== 'place') return clear()
@@ -966,9 +969,10 @@ export class Viewport {
     if (s.textTool.selected) return clear()
     placeItem(o, k.p, k.n)
   }
-  private filling = false
+  private filling: ((p: V3) => void) | null = null
   /** The next click on the metal chooses the area to fill. */
-  fillNext() { this.filling = true; this.canvas.style.cursor = 'crosshair' }
+  fillNext() { this.pickNext((p) => void fillStones(p)) }
+  pickNext(use: (p: V3) => void) { set({ mode: 'stones' }); this.filling = use; this.canvas.style.cursor = 'crosshair' }
 
   /** What a click would place. Returns true when it shows something or hides it. */
   private hoverJewel(free: boolean): boolean {

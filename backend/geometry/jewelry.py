@@ -36,10 +36,11 @@ class Metal:
         return np.array(self.tree.query_ball_point(p, radius), int)
 
 
-def check(metal: Metal, stones, gem, seat):
+def check(metal: Metal, stones, gem, seat, neighbours=True, within=1.0):
     """
     For every stone: metal left between its seat and the far side (mm, 0 or less = breaks through),
     metal left to the nearest other seat, wall thickness at the stone, and whether that far side is the fitting surface.
+    within: metal farther than this from a seat is not looked at (left stays infinite).
     """
     p, n, d, lift = axes(stones)
     count = len(p)
@@ -51,7 +52,7 @@ def check(metal: Metal, stones, gem, seat):
     for i in range(count):
         # the cut up to the surface; what sticks out of the metal cuts nothing
         o = outlines[i] = seat.profile(d[i], gem, max(depth[i], -0.0))
-        reach = max(seat.radius(d[i]), -o[0, 1]) + 1.0
+        reach = max(seat.radius(d[i]), -o[0, 1]) + within
         k = metal.near(girdle[i], reach)
         # the far side of the wall, and sides of the metal next to the stone
         k = k[metal.n[k] @ n[i] < 0.5]
@@ -71,7 +72,7 @@ def check(metal: Metal, stones, gem, seat):
             wall[i] = depth[i] - z[under].max()
     # stones next to each other
     big = np.array([seat.radius(x) for x in d]) if count else np.zeros(0)
-    pairs = cKDTree(girdle).query_pairs(2 * big.max() + 1.0, output_type="ndarray") if count > 1 else np.zeros((0, 2), int)
+    pairs = cKDTree(girdle).query_pairs(2 * big.max() + 1.0, output_type="ndarray") if count > 1 and neighbours else np.zeros((0, 2), int)
     for i, j in pairs:
         if np.linalg.norm(girdle[i] - girdle[j]) > big[i] + big[j] + 0.6:
             continue

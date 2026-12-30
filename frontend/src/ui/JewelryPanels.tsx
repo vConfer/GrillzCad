@@ -58,12 +58,16 @@ export function StonesPanel() {
         <div className="buttons"><button onClick={() => changeStones('Straighten', ids, (x) => ({ ...x, tilt: [0, 0], lift: 0 }))}>Straighten</button>
           <button onClick={() => removeStones(ids)}>Remove</button></div>
       </Section>}
+      <ChartButton />
       <Section id="fill" title="Fill an area">
         <Segmented label="Area" value={t.area} onChange={(area) => setStoneTool({ area })} options={[{ value: 'teeth', label: 'Tooth fronts' }, { value: 'mask', label: 'Masked', title: 'The area painted with the Mask brush' }, { value: 'curve', label: 'In curve', title: 'Inside a closed curve' }]} />
         <Segmented label="Pattern" value={t.pattern} onChange={(pattern) => setStoneTool({ pattern })} options={[
           { value: 'pave', label: 'Staggered', title: 'Pavé: each stone sits between two of the next row' }, { value: 'rows', label: 'Rows', title: 'Straight rows from side to side' }, { value: 'outline', label: 'Outline', title: 'Rows that follow the shape of the tooth' }]} />
         <Slider label="Rim" unit="mm" min={0} max={2} value={t.margin} onChange={(margin) => setStoneTool({ margin })} title="Metal between the stones and the edge of the tooth" />
         <Slider label="Between stones" unit="mm" min={0} max={1} value={seat.metal} onChange={(metal) => setSeat({ metal })} title="Smallest metal between two seats" />
+        <Toggle label="Fill gaps with smaller stones" checked={t.gaps} onChange={(gaps) => setStoneTool({ gaps })} title="Where the chosen size does not fit, the largest smaller one goes in" />
+        {t.gaps && <Slider label="Smallest stone" unit="mm" digits={1} min={0.5} max={Math.max(0.6, t.diameter)} value={Math.min(t.smallest, t.diameter)} onChange={(v) => setStoneTool({ smallest: Math.round(v * 10) / 10 })} />}
+        <Toggle label="Only sizes the metal can carry" checked={t.thick} onChange={(thick) => setStoneTool({ thick })} title="Uses a smaller stone where the seat would leave too little metal. When the chosen size fits almost nowhere it is placed anyway, with a warning" />
         {t.pattern !== 'outline' && <Slider label="Turn the pattern" unit="°" digits={0} min={-90} max={90} value={t.angle} onChange={(angle) => setStoneTool({ angle })} />}
         <div className="buttons">
           {(t.area !== 'teeth' || withScan) && <button className="primary" disabled={!usable || busy} onClick={() => void fillStones()}>{t.area === 'teeth' ? 'Fill all teeth' : 'Fill'}</button>}
@@ -84,6 +88,11 @@ export function StonesPanel() {
       <BuildSection o={o} setting={setting} busy={busy} beads={beads.auto && beads.style !== 'none'} />
     </>
   )
+}
+
+function ChartButton() {
+  const open = useStore((s) => s.chartOpen)
+  return <div className="panel-action"><button className={open ? '' : 'primary'} aria-pressed={open} onClick={() => set({ chartOpen: !open })} title="Every tooth laid flat: place and move stones and prongs there, and the 3D view follows">{open ? 'Close the 2D chart' : 'Edit on a 2D chart'}</button></div>
 }
 
 function SeatSection({ d }: { d: number }) {
@@ -183,6 +192,7 @@ export function ProngsPanel() {
         <Segmented label="Shape" value={beads.shape} onChange={(shape) => setBeads({ shape })} options={[{ value: 'round', label: 'Rounded' }, { value: 'taper', label: 'Tapered' }]} />
         {beads.shape === 'taper' && <Slider label="Top width" unit="%" digits={0} min={20} max={100} value={beads.taper * 100} onChange={(v) => setBeads({ taper: v / 100 })} />}
       </Section>
+      <ChartButton />
       <Section id="beads" title="For the stones">
         <Segmented label="Kind" value={beads.style} onChange={(style) => setBeads({ style })} options={[{ value: 'none', label: 'None' }, { value: 'shared', label: 'Shared', title: 'One bead holds up to three stones' }, { value: 'own', label: 'Per stone' }]} />
         {beads.style === 'own' && <Slider label="Per stone" digits={0} min={2} max={8} value={beads.count} onChange={(v) => setBeads({ count: Math.round(v) })} />}

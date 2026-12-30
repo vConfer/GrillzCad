@@ -27,7 +27,7 @@ def outward(v, labels=None, scan_v=None, scan_labels=None):
     return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
 
 
-def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.45):
+def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.1):
     """
     The front of the metal over each tooth. v, scan_v in the same (world) coordinates.
     Returns {tooth label: faces}. The groove between two teeth lies on the border.
@@ -85,7 +85,8 @@ class Field:
 
     def __init__(self, chart: Chart, d, girdle_depth, pitch, margin, blocked=None):
         """margin: girdle centre to the edge of the area. blocked: (points (n,3), distance to keep (n,)) of stones that stay."""
-        chart.calm_normals(0.3 * d)
+        if not chart.calm:                                        # once, so that all sizes see the same directions
+            chart.calm_normals(0.3 * d)
         self.chart, self.pitch, self.margin, self.depth = chart, pitch, margin, girdle_depth
         self.edge = chart.edge_distance()
         self.room = self.edge - margin
@@ -95,6 +96,12 @@ class Field:
         du, dv = (ndimage.gaussian_filter(np.gradient(girdle, chart.pitch, axis=k), (1, 1, 0)) for k in (0, 1))
         self.table = np.concatenate([girdle, du, dv, self.room[..., None], self.slope], -1)
         self.blocked = blocked if blocked is not None and len(blocked[0]) else None
+
+    def limit(self, distance):
+        """Keep stones where `distance` (mm, a picture of the chart) is positive as well."""
+        self.room = np.minimum(self.room, distance)
+        self.slope = np.stack(np.gradient(ndimage.gaussian_filter(self.room, 2), self.chart.pitch), -1)
+        self.table = np.concatenate([self.table[..., :9], self.room[..., None], self.slope], -1)
 
     def read(self, q):
         """Girdle point, its change along u and v, room to the edge, and the way inwards; bilinear."""
@@ -274,6 +281,24 @@ def rows(field, angle=0.0):
     return best[1] if best else _row(field, turn, (lo + hi) / 2, w[:, 0].min(), w[:, 0].max())
 
 
+def straight(field, angle=0.0, choices=1):
+    """
+    Pavé in one even honeycomb over the whole area, as a setter lays it out: only what the curve of
+    the metal asks for is moved. The spots left along the edge are for smaller stones.
+    """
+    p = field.pitch
+    trials = [_lattice(field, a, b, tight * p * np.sqrt(0.75), tight * p, angle)
+              for tight in (0.985, 1.0, 1.015) for b in np.arange(6) / 6 for a in np.arange(6) / 6]
+    trials = [q[field.read(q)[3] > -0.12 * p] for q in trials]
+    who = np.repeat(np.arange(len(trials)), [len(t) for t in trials])
+    if not len(who):
+        return [np.zeros((0, 2))] if choices > 1 else np.zeros((0, 2))
+    every = field.spread(np.vstack(trials), 40, trial=who)
+    out = [field.allowed(every[who == k]) for k in range(len(trials))]
+    out.sort(key=lambda q: (-len(q), field.evenness(q)))
+    return out[:choices] if choices > 1 else out[0]
+
+
 def _row(field, turn, y, x0, x1):
     p = field.pitch
     x = np.arange(x0, x1 + 0.02, 0.02)
@@ -321,26 +346,165 @@ def outline_rows(field, angle=0.0):
     return _top_up(field, q)
 
 
-PATTERNS = {"pave": staggered, "rows": rows, "outline": outline_rows}
+PATTERNS = {"pave": straight, "loose": staggered, "rows": rows, "outline": outline_rows}
 
 
-def fill(v, f, d, gem, seat, margin, pattern="pave", angle=0.0, stay=None, up=(0, 1, 0)):
+class Suitable:
+    """Largest stone that the metal carries, for every spot of a chart: what is left under its seat is at least the floor."""
+
+    def __init__(self, chart, metal, sizes, gem, seat, step=0.3):
+        from backend.geometry import jewelry
+        self.chart, self.sizes, self.step = chart, list(sizes), step
+        k = max(1, int(round(step / chart.pitch)))
+        self.k = k
+        self.shape = (np.array(chart.mask.shape) + k - 1) // k
+        at = np.argwhere(chart.mask[::k, ::k])
+        self.best = np.full(self.shape, len(self.sizes))        # index into sizes; len(sizes) = none
+        left = np.arange(len(at))
+        p, n = chart.lift(chart.lo + at * k * chart.pitch)
+        for i, d in enumerate(self.sizes):
+            if not len(left):
+                break
+            c = jewelry.check(metal, np.c_[p[left], n[left], np.full(len(left), d), np.zeros(len(left))], gem, seat, neighbours=False, within=seat.floor + 0.05)
+            ok = c["left"] >= seat.floor - 0.004
+            self.best[tuple(at[left[ok]].T)] = i
+            left = left[~ok]
+        self.at = at
+
+    def share(self, i):
+        """Part of the area that carries size i."""
+        return float((self.best[tuple(self.at.T)] <= i).mean()) if len(self.at) else 0.0
+
+    def distance(self, i):
+        """mm to the nearest spot that does not carry size i, for every pixel of the chart."""
+        ok = self.best <= i
+        ok[tuple(np.argwhere(~self.chart.mask[::self.k, ::self.k]).T)] = True   # the edge has its own margin
+        if ok.all():
+            return np.full(self.chart.mask.shape, 99.0)
+        far = (ndimage.distance_transform_edt(ok) - ndimage.distance_transform_edt(~ok)) * self.step
+        x = np.stack(np.meshgrid(*[np.arange(s) / self.k for s in self.chart.mask.shape], indexing="ij"))
+        return ndimage.map_coordinates(far, x, order=1, mode="nearest") - 0.5 * self.step
+
+
+def _snug(field, most=400):
     """
-    Fill the faces f of the mesh with stones of diameter d. margin: metal left between a seat and the edge.
-    stay: (girdle points, diameters) of stones that keep their place. Returns points, normals, chart.
+    Stones put one by one into the free spots of a field where others already lie: each as close to
+    what is there as possible, so that rows form along the big stones and no spot is wasted.
     """
+    c = field.chart
+    spots = np.argwhere(field.room > 0)
+    if not len(spots):
+        return np.zeros((0, 2))
+    g = field.girdle[spots[:, 0], spots[:, 1]]
+    slack = field.room[spots[:, 0], spots[:, 1]].copy()          # room to the edge, then to the nearest stone
+    near = np.full(len(spots), 9.0)
+    if field.blocked is not None:
+        p, keep = field.blocked
+        hit, who = _near(g, p, keep + field.pitch)
+        d = np.full(len(g), 9.0)
+        np.minimum.at(d, hit, np.linalg.norm(g[hit] - p[who], axis=1) - keep[who])
+        near = d
+    out = []
+    free = near >= 0
+    while free.any() and len(out) < most:
+        # a corner between two neighbours beats a spot beside one of them
+        cost = np.minimum(near, 0.5) + 0.6 * np.minimum(slack, 0.5)
+        cost[~free] = np.inf
+        k = cost.argmin()
+        out.append(k)
+        near = np.minimum(near, np.linalg.norm(g - g[k], axis=1) - field.pitch)
+        free &= near >= 0
+    return c.lo + spots[out] * c.pitch
+
+
+def cover(v, f, sizes, gem, seat, margin, pattern="pave", angle=0.0, stay=None, up=(0, 1, 0), metal=None):
+    """
+    Fill the faces f of the mesh without leaving bare metal: stones of the first size in a pattern,
+    then smaller ones where those do not fit. margin: metal between a seat and the edge.
+    stay: (girdle points, diameters) of stones that keep their place. metal: (fine, coarse) jewelry.Metal, to use
+    only sizes that the wall carries. Returns points, normals, diameters, chart, report.
+    """
+    from backend.geometry import jewelry
     chart = Chart(v, f, up)
     if chart.flipped > 0.02:
         raise ChartError("This area is too strongly curved to be filled in one go. Fill it in parts.")
-    pitch = 2 * seat.radius(d) + seat.metal
-    blocked = None
-    if stay is not None and len(stay[0]):
-        blocked = (np.asarray(stay[0], float), np.array([seat.radius(x) for x in stay[1]]) + seat.radius(d) + seat.metal)
-    field = Field(chart, d, seat.girdle_depth(d, gem), pitch, margin + seat.radius(d), blocked)
-    if field.room.max() <= 0:
-        return np.zeros((0, 3)), np.zeros((0, 3)), chart
-    q = PATTERNS[pattern](field, np.radians(angle))
-    p, n = chart.lift(q)
+    chart.tidy(0.35)
+    sizes = [sizes[0]] + sorted((x for x in set(sizes[1:]) if x < sizes[0] - 1e-6), reverse=True)
+    suit = None
+    if metal is not None:
+        suit = Suitable(chart, metal[1], sizes, gem, seat)
+        if suit.share(0) < 0.2:                                   # the wall is too thin for this design; the check says so
+            suit = None
+    gp, gd = (np.asarray(stay[0], float).reshape(-1, 3), list(stay[1])) if stay is not None else (np.zeros((0, 3)), [])
+    # only stones close to this area matter
+    if len(gp):
+        near = cKDTree(chart.v).query(gp)[0] < 3
+        gp, gd = gp[near], list(np.asarray(gd)[near])
+    fields = {}
+
+    def lay(i, d):
+        """Stones of size i among those in gp, gd."""
+        blocked = (gp2, np.array([seat.radius(x) for x in gd2]) + seat.radius(d) + seat.metal) if len(gp2) else None
+        field = fields.get(i)
+        if field is None:
+            field = fields[i] = Field(chart, d, seat.girdle_depth(d, gem), 2 * seat.radius(d) + seat.metal, margin + seat.radius(d), blocked)
+            if suit is not None:
+                field.limit(suit.distance(i))
+        field.blocked = blocked
+        if field.room.max() <= 0:
+            return []
+        if i:
+            return [field.allowed(_snug(field))]
+        if pattern == "pave" and len(sizes) > 1:                  # one size alone packs denser when it may shift
+            return straight(field, np.radians(angle), choices=4)
+        return [PATTERNS["loose" if pattern == "pave" else pattern](field, np.radians(angle))]
+
+    gp2, gd2, best = gp, gd, None
+    starts = [q for q in lay(0, sizes[0]) if len(q)] or [np.zeros((0, 2))]
+    for start in starts:
+        q_all, d_all, gp2, gd2 = np.zeros((0, 2)), np.zeros(0), gp, gd
+        for i, d in enumerate(sizes):
+            q = start if i == 0 else (lay(i, d) or [np.zeros((0, 2))])[0]
+            if not len(q):
+                continue
+            p, n = chart.lift(q)
+            if suit is not None:                                  # the real check has the last word
+                c = jewelry.check(metal[0], np.c_[p, n, np.full(len(q), d), np.zeros(len(q))], gem, seat, neighbours=False, within=seat.floor + 0.05)
+                ok = c["left"] >= seat.floor - 0.004
+                q, p, n = q[ok], p[ok], n[ok]
+            gp2 = np.vstack([gp2, p - n * seat.girdle_depth(d, gem)])
+            gd2 = list(gd2) + [d] * len(q)
+            q_all, d_all = np.vstack([q_all, q]), np.r_[d_all, np.full(len(q), d)]
+        score = (d_all ** 2).sum()
+        if best is None or score > best[0]:
+            best = (score, q_all, d_all, gp2, gd2)
+    _, q_all, d_all, gp2, gd2 = best
+    if not len(q_all):
+        return np.zeros((0, 3)), np.zeros((0, 3)), d_all, chart, {"bare": 0.0, "covered": 0.0}
+    p, n = chart.lift(q_all)
+    return p, n, d_all, chart, bare(chart, np.asarray(gp2), np.asarray(gd2), gem, seat, margin)
+
+
+def bare(chart, girdles, sizes, gem, seat, margin):
+    """
+    bare: diameter of the largest circle of plain metal inside the rim, in mm.
+    covered: part of the area inside the rim that lies less than 0.3 mm from a stone.
+    """
+    spots = np.argwhere(chart.edge_distance() > margin)[::4]
+    if not len(spots) or not len(sizes):
+        return {"bare": 0.0, "covered": 0.0}
+    e = chart.edge_distance()[spots[:, 0], spots[:, 1]] - margin
+    p, n = chart.p[spots[:, 0], spots[:, 1]], chart.n[spots[:, 0], spots[:, 1]]
+    r = np.full(len(spots), 99.0)
+    for d in np.unique(sizes):
+        far = cKDTree(girdles[sizes == d]).query(p - n * seat.girdle_depth(d, gem), workers=-1)[0]
+        r = np.minimum(r, far - d / 2)
+    return {"bare": float(max(0, 2 * np.minimum(r, e).max())), "covered": float((r < 0.3).mean())}
+
+
+def fill(v, f, d, gem, seat, margin, pattern="pave", angle=0.0, stay=None, up=(0, 1, 0)):
+    """Stones of one size only. Returns points, normals, chart."""
+    p, n, _, chart, _ = cover(v, f, [d], gem, seat, margin, pattern, angle, stay, up)
     return p, n, chart
 
 

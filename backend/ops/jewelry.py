@@ -52,24 +52,14 @@ def _fine(v, f, labels, size=0.5):
     return nv, nf, None if labels is None else carry_labels(v, f, labels, nv).astype(np.int64)
 
 
-@op("stone_fill")
-def stone_fill(ctx, meta, arrays):
+def _areas(objs, p, arrays):
     """
-    Fill an area with stones. area: teeth (needs the scan as second object and `teeth`, or `spot`),
-    spot (the even area around a point), mask, or curve (inside a closed curve).
+    Pieces of surface for stones. area: teeth (needs the scan as second object and `teeth`, or `spot`),
+    spot or spots (the even areas around points), mask, or curve (inside a closed curve).
     """
-    objs = objects(meta, arrays)
     _, m, v, f = objs[0]
-    p = meta.get("params", {})
-    gem, seat = _settings(p)
-    d = float(p.get("diameter", 1.3))
-    margin = float(np.clip(p.get("margin", 0.2), 0, 5))
-    pattern = p.get("pattern", "pave")
-    if not 0.3 <= d <= 10 or pattern not in pave.PATTERNS:
-        raise GeometryError("The stone size or pattern is not valid.")
     labels, area = _labels(arrays, v), p.get("area")
     spot = np.asarray(p["spot"], float) if p.get("spot") is not None else None
-    ctx.progress(0.03, "Looking at the surface")
     if area in ("mask", "curve"):
         if area == "mask":
             mask = arrays.get("mask0")
@@ -99,11 +89,42 @@ def stone_fill(ctx, meta, arrays):
     elif spot is not None:
         v, f, labels = _fine(v, f, labels)
         areas = {0: pave.around(v, f, labels, spot)}
+    elif p.get("spots"):                                                  # one area for each spot that is not in an earlier one
+        v, f, labels = _fine(v, f, labels)
+        areas = {}
+        for q in np.asarray(p["spots"], float).reshape(-1, 3)[:2000]:
+            if len(areas) >= 32:
+                break
+            if not any(len(a) and np.linalg.norm(v[a[:, 0]] - q, axis=1).min() < 0.5 for a in areas.values()):
+                areas[len(areas) + 1] = pave.around(v, f, labels, q)
     else:
         raise GeometryError("Click on the metal to choose where the stones go.")
     areas = {k: a for k, a in areas.items() if len(a) > 8}
     if not areas:
         raise GeometryError("No free front surface was found here.")
+    return v, f, labels, areas
+
+
+@op("stone_fill")
+def stone_fill(ctx, meta, arrays):
+    """
+    Fill areas with stones of `diameter`, and what is left with smaller ones down to `smallest`.
+    thick: leave out sizes that the wall does not carry.
+    """
+    objs = objects(meta, arrays)
+    m = objs[0][1]
+    p = meta.get("params", {})
+    gem, seat = _settings(p)
+    d = float(p.get("diameter", 1.3))
+    margin = float(np.clip(p.get("margin", 0.2), 0, 5))
+    pattern = p.get("pattern", "pave")
+    smallest = float(p.get("smallest") or d)
+    if not 0.3 <= d <= 10 or not 0.3 <= smallest <= 10 or pattern not in pave.PATTERNS:
+        raise GeometryError("The stone size or pattern is not valid.")
+    ctx.progress(0.03, "Looking at the surface")
+    v, f, labels, areas = _areas(objs, p, arrays)
+    sizes = [d] + [round(float(x), 2) for x in np.arange(np.floor(d * 10 + 1e-6) / 10, smallest - 0.001, -0.1) if x < d - 0.02]
+    metal = (jewelry.Metal(v, f, labels), jewelry.Metal(v, f, labels, 0.2)) if p.get("thick") else None
     old = _rows(arrays, "stones")
     op_, on, od, ol = jewelry.axes(old)
     gone = np.zeros(len(old), bool)
@@ -118,23 +139,60 @@ def stone_fill(ctx, meta, arrays):
     keep = np.flatnonzero(~gone)
     gp = list(op_[keep] - on[keep] * (np.array([seat.girdle_depth(x, gem) for x in od[keep]]) - ol[keep])[:, None]) if len(keep) else []
     gd = list(od[keep])
-    new, tight = [], 0
+    new, tight, looks = [], 0, []
     for i, (k, a) in enumerate(areas.items()):
         ctx.progress(0.1 + 0.88 * i / len(areas), f"Placing stones, area {i + 1} of {len(areas)}")
         try:
-            q, n, _ = pave.fill(v, a, d, gem, seat, margin, pattern, float(p.get("angle", 0)), (np.array(gp).reshape(-1, 3), gd), up)
+            q, n, size, _, look = pave.cover(v, a, sizes, gem, seat, margin, pattern, float(p.get("angle", 0)), (np.array(gp).reshape(-1, 3), gd), up, metal)
         except ChartError as e:
             if len(areas) == 1:
                 raise GeometryError(str(e)) from None
             continue
         tight += not len(q)
-        new.append(np.c_[q, n])
-        gp += list(q - n * seat.girdle_depth(d, gem))
-        gd += [d] * len(q)
-    out = np.vstack(new) if new else np.zeros((0, 6))
+        new.append(np.c_[q, n, size])
+        looks.append(look)
+        gp += list(q - n * np.array([seat.girdle_depth(x, gem) for x in size]).reshape(-1, 1))
+        gd += list(size)
+    out = np.vstack(new) if new else np.zeros((0, 7))
     if not len(out):
         raise GeometryError(f"A {d:g} mm stone does not fit in this area with a {margin:g} mm rim.")
-    return {"areas": len(areas), "empty": tight}, {"stones": out.astype(np.float32), "gone": np.flatnonzero(gone).astype(np.uint32)}
+    return {"areas": len(areas), "empty": tight, "bare": max(x["bare"] for x in looks), "covered": float(np.mean([x["covered"] for x in looks]))}, \
+        {"stones": out[:, :6].astype(np.float32), "sizes": out[:, 6].astype(np.float32), "gone": np.flatnonzero(gone).astype(np.uint32)}
+
+
+@op("stone_chart")
+def stone_chart(ctx, meta, arrays):
+    """
+    Flat maps of the areas, for editing the layout in 2D. For every area: picture elements of `step` mm with
+    the point (p) and direction (n) on the metal, whether they belong to the area (mask), and its outline.
+    """
+    objs = objects(meta, arrays)
+    m = objs[0][1]
+    p = meta.get("params", {})
+    ctx.progress(0.05, "Looking at the surface")
+    v, f, _, areas = _areas(objs, p, arrays)
+    up = m[:3, :3].T @ [0, 1.0, 0]
+    from skimage.measure import find_contours
+    out, data, k = [], {}, 2
+    for i, (key, a) in enumerate(areas.items()):
+        ctx.progress(0.1 + 0.85 * i / len(areas), f"Laying flat, area {i + 1} of {len(areas)}")
+        try:
+            c = pave.Chart(v, a, up)
+        except ChartError:
+            continue
+        if c.flipped > 0.02:
+            continue
+        c.tidy(0.35)
+        c.calm_normals(0.4)
+        lines = [c.lo + x * c.pitch for x in find_contours(c.mask.astype(float), 0.5) if len(x) > 20]
+        j = len(out)
+        data[f"p{j}"], data[f"n{j}"] = c.p[::k, ::k].astype(np.float32), c.n[::k, ::k].astype(np.float32)
+        data[f"m{j}"] = c.mask[::k, ::k].astype(np.uint8)
+        out.append({"key": int(key), "lo": c.lo.tolist(), "step": c.pitch * k, "size": list(data[f"m{j}"].shape), "area": float(c.mask.sum() * c.pitch ** 2),
+                    "outline": [np.round(x[:: 3], 3).tolist() for x in lines], "stretch": float(np.percentile(c.stretch, 95))})
+    if not out:
+        raise GeometryError("This surface could not be laid flat. Choose a smaller area.")
+    return {"areas": out}, data
 
 
 @op("stone_row")

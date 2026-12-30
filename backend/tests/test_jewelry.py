@@ -250,11 +250,13 @@ def test_a_grill_is_filled_and_cut(client, grill):  # noqa: F811
     assert m["areas"] == 2 and len(s) > 20 and (s[:, 5] > 0.2).all()
     x = s[:, 0] + c[0]
     assert (np.abs(x) > 0.6).all() and (x > 0).sum() > 8 and (x < 0).sum() > 8     # none in the groove between the teeth
-    stones = np.c_[s, np.full(len(s), 1.3), np.zeros(len(s))].astype(np.float32)
+    assert (r["sizes"] == np.float32(1.3)).all()
+    stones = np.c_[s, r["sizes"], np.zeros(len(s))].astype(np.float32)
+    middle = s[np.linalg.norm(s[:, :3] - np.median(s[x > 0, :3], axis=0), axis=1).argmin()]       # text on the front, not on a corner
     v, ch = run(client, "stone_check", ONE, {**local, "stones": stones})
     assert v["stones"] == len(s) == len(ch["left"]) and v["close"] == 0 and v["wall_typical"] == pytest.approx(1.3, abs=0.12)
     out, cut = run(client, "set_jewelry", {**ONE, "params": {"items": [
-        dict(kind="text", text="G", font="bundled:Anton.ttf", size=1, height=0.2, raised=False, p=s[0, :3].tolist(), n=s[0, 3:].tolist())]}},
+        dict(kind="text", text="G", font="bundled:Anton.ttf", size=1, height=0.2, raised=False, p=middle[:3].tolist(), n=middle[3:].tolist())]}},
         {**local, "stones": stones, "prongs": np.c_[s[:3], np.full(3, 0.4), np.full(3, 0.2)].astype(np.float32)}, 120)
     assert out["report"]["watertight"] and out["report"]["pieces"] == 1 and out["report"]["stones"] == len(s)
     fitting = [topology.area(x["v0"], x["f0"][(x["labels0"][x["f0"]] == 1).all(axis=1)]) for x in (g, cut)]
@@ -297,3 +299,39 @@ def test_fonts_api(client):  # noqa: F811
     assert r is not None, m
     assert client.put("/api/fonts/bad.ttf", content=b"nope").status_code == 400
     assert client.put("/api/fonts/bad.exe", content=b"nope").status_code == 400
+
+
+def test_small_stones_fill_what_the_big_ones_leave(ball):
+    v, f = ball
+    area = cap(v, f, 2.6)
+    sizes = [1.3, 1.2, 1.1, 1.0, 0.9, 0.8]
+    p, n, d, chart, look = pave.cover(v, area, sizes, GEM, SEAT, 0.1)
+    one = pave.cover(v, area, [1.3], GEM, SEAT, 0.1)
+    assert {1.3, 0.8} <= set(np.round(d, 2)) <= set(sizes) and len(p) > len(one[0])
+    assert look["covered"] > one[4]["covered"] and look["bare"] < 0.8 + SEAT.extra + 2 * SEAT.metal + 0.02   # no spot left for another stone
+    g = p - n * np.array([SEAT.girdle_depth(x, GEM) for x in d])[:, None]
+    gap = np.linalg.norm(g[:, None] - g, axis=2) - [[SEAT.radius(a) + SEAT.radius(b) for a in d] for b in d]
+    assert gap[~np.eye(len(d), dtype=bool)].min() > SEAT.metal - 0.01
+
+
+def test_chart_goes_there_and_back(client, grill):  # noqa: F811
+    scan, g = grill
+    two = {"objects": [{"name": "Grill"}, {"name": "Scan"}]}
+    m, r = run(client, "stone_chart", {**two, "params": {"area": "teeth"}}, {**g, "v1": scan["v0"], "f1": scan["f0"], "labels1": scan["labels0"]}, 60)
+    assert r is not None, m
+    assert len(m["areas"]) == 2
+    for i, a in enumerate(m["areas"]):
+        p, n, k = r[f"p{i}"].reshape(*a["size"], 3), r[f"n{i}"].reshape(*a["size"], 3), r[f"m{i}"].reshape(a["size"]) > 0
+        assert a["area"] == pytest.approx(k.sum() * a["step"] ** 2, rel=0.05) and a["outline"]
+        su, sv = (np.linalg.norm(np.diff(p, axis=x), axis=2) / a["step"] for x in (0, 1))      # distances on the map are distances on the metal
+        assert np.median(su[k[1:] & k[:-1]]) == pytest.approx(1, abs=0.05) and np.median(sv[k[:, 1:] & k[:, :-1]]) == pytest.approx(1, abs=0.05)
+        assert np.linalg.norm(n[k], axis=1) == pytest.approx(1, abs=1e-3)
+        ys = np.where(k, p[..., 1], np.nan)
+        assert np.nanmean(ys[:, -k.shape[1] // 3:]) > np.nanmean(ys[:, : k.shape[1] // 3])     # up on the chart is up on the tooth
+
+
+def test_chart_areas_without_a_scan(client, ball):
+    v, f = ball
+    m, r = run(client, "stone_chart", {**ONE, "params": {"area": "spot", "spots": [[0, 0, 5], [0.2, 0, 5]]}}, {"v0": v.astype(np.float32), "f0": f.astype(np.uint32)})
+    assert r is not None, m
+    assert len(m["areas"]) == 1

@@ -79,7 +79,7 @@ class Chart:
     def __init__(self, v, f, up=(0, 1, 0), anchor=None, pitch=0.05, even=0.0):
         used, inverse = np.unique(f, return_inverse=True)
         self.v, self.f = np.asarray(v, np.float64)[used], inverse.reshape(-1, 3)
-        self.used, self.pitch = used, pitch
+        self.used, self.pitch, self.calm = used, pitch, False
         if len(self.f) < 8:
             raise ChartError("There is too little free surface here.")
         z = _flatten(self.v, self.f)
@@ -146,7 +146,14 @@ class Chart:
         mask = np.zeros(np.prod(shape), bool)
         mask[flat] = True
         mask = mask.reshape(shape)
-        holes = ndimage.binary_fill_holes(ndimage.binary_closing(mask, iterations=1))
+        holes = ndimage.binary_closing(mask, iterations=1)
+        part, count = ndimage.label(~holes)                       # pinholes are closed; the window of an open face stays open
+        if count > 1:
+            size = np.bincount(part.ravel()) * self.pitch ** 2
+            edge = np.unique(np.r_[part[0], part[-1], part[:, 0], part[:, -1]])
+            small = size < 0.5
+            small[0], small[edge] = False, False
+            holes |= small[part]
         near = ndimage.distance_transform_edt(~mask, return_distances=False, return_indices=True)
         self.mask = holes
         pos, nor = pos.reshape(*shape, 3)[tuple(near)], nor.reshape(*shape, 3)[tuple(near)]
@@ -191,8 +198,19 @@ class Chart:
         start = self.look(self.p, [[0.0, 0.0]])[0]
         return Chart(p.reshape(-1, 3), largest_piece(f), up, start, self.pitch)
 
+    def tidy(self, r):
+        """Drop slivers and whiskers of the area that are narrower than 2 r, keeping the largest part."""
+        far = ndimage.distance_transform_edt(np.pad(self.mask, 1))[1:-1, 1:-1] * self.pitch > r
+        if not far.any():
+            return
+        back = ndimage.distance_transform_edt(~far) * self.pitch <= r
+        part, count = ndimage.label(back & self.mask)
+        if count:
+            self.mask = part == np.bincount(part.ravel())[1:].argmax() + 1
+
     def calm_normals(self, mm):
         """Average the normals over about mm, leaving the positions alone."""
+        self.calm = True
         s = mm / self.pitch
         n = ndimage.gaussian_filter(np.where(self.mask[..., None], self.n, self.n), (s, s, 0), mode="nearest")
         self.n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)

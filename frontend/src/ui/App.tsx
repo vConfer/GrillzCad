@@ -11,6 +11,7 @@ import { count, mm } from './controls'
 import { Dialogs } from './Dialogs'
 import { LeftBar } from './LeftBar'
 import { ObjectPanel } from './ObjectPanel'
+import { StoneChartPanel } from './StoneChart'
 import { ScenePanel } from './ScenePanel'
 import { onKey } from './shortcuts'
 import { ToolPanel } from './ToolPanel'
@@ -33,12 +34,17 @@ export function App() {
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void openFiles([...e.dataTransfer.files]) } }}>
       <TopBar />
       {panels.left && <LeftBar />}
-      <Stage />
+      <Center />
       {panels.right && <RightBar />}
       <StatusBar />
       <Dialogs />
     </div>
   )
+}
+
+function Center() {
+  const chart = useStore((s) => s.chartOpen && (s.mode === 'stones' || s.mode === 'prongs'))
+  return <div className={`center ${chart ? 'with-chart' : ''}`}><Stage />{chart && <StoneChartPanel />}</div>
 }
 
 function RightBar() {

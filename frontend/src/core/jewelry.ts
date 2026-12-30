@@ -79,8 +79,8 @@ export function misfits(o: SceneObject): string[] {
   })
   return [...out]
 }
-const toStones = (a: Float32Array, d: number): Stone[] => Array.from({ length: a.length / 6 }, (_, i) => ({
-  id: newId(), p: [a[i * 6], a[i * 6 + 1], a[i * 6 + 2]] as V3, n: [a[i * 6 + 3], a[i * 6 + 4], a[i * 6 + 5]] as V3, d, tilt: [0, 0] as [number, number], lift: 0 }))
+const toStones = (a: Float32Array, d: number | Float32Array): Stone[] => Array.from({ length: a.length / 6 }, (_, i) => ({
+  id: newId(), p: [a[i * 6], a[i * 6 + 1], a[i * 6 + 2]] as V3, n: [a[i * 6 + 3], a[i * 6 + 4], a[i * 6 + 5]] as V3, d: typeof d === 'number' ? d : Number(d[i].toFixed(3)), tilt: [0, 0] as [number, number], lift: 0 }))
 
 /** Scan a grill was made from, while it still has its teeth. */
 export function scanOf(o: SceneObject | null): MeshObject | null {
@@ -100,13 +100,15 @@ export async function fillStones(spot?: V3) {
   if (area === 'curve') e.arrays.curve = curvePoints(o.mesh, curve!).slice()
   const old = settingOf(o)
   if (old.stones.length) e.arrays.stones = stoneRows(old.stones)
-  const r = await job('Placing stones', (c) => runOp<{ areas: number; empty: number }>('stone_fill', { ...e.meta,
-    params: { area, spot: spot ?? null, diameter: t.diameter, pattern: t.pattern, margin: t.margin, angle: t.angle, gem: s.gem, seat: s.seat } }, e.arrays, c), [o])
+  const r = await job('Placing stones', (c) => runOp<{ areas: number; empty: number; bare: number; covered: number }>('stone_fill', { ...e.meta,
+    params: { area, spot: spot ?? null, diameter: t.diameter, pattern: t.pattern, margin: t.margin, angle: t.angle, smallest: t.gaps ? Math.min(t.smallest, t.diameter) : null, thick: t.thick, gem: s.gem, seat: s.seat } }, e.arrays, c), [o])
   if (!r) return
-  const fresh = toStones(r.arrays.stones as Float32Array, t.diameter), gone = new Set(r.arrays.gone as Uint32Array)
+  const fresh = toStones(r.arrays.stones as Float32Array, r.arrays.sizes as Float32Array), gone = new Set(r.arrays.gone as Uint32Array)
   editSetting(o, 'Fill with stones', { stones: [...old.stones.filter((_, i) => !gone.has(i)), ...fresh] })
   setStoneTool({ selected: [] })
-  toast('ok', `${fresh.length} stones placed${area === 'teeth' && r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}.`)
+  const small = fresh.filter((x) => x.d < t.diameter - 0.005).length
+  toast('ok', `${fresh.length} stones placed${area === 'teeth' && r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}${small ? `, ${small} of them smaller than ${t.diameter.toFixed(2)} mm to close the gaps` : ''}.${
+    r.meta.empty ? ` ${r.meta.empty} teeth are too small for these sizes.` : ''}`)
 }
 export async function rowOnCurve() {
   const o = metal(), { curve, stoneTool: t, gem, seat } = get()
@@ -121,7 +123,7 @@ export async function rowOnCurve() {
   toast('ok', `A row of ${(r.arrays.stones as Float32Array).length / 6} stones.${freed ? ` ${freed} stones in the way were removed.` : ''}`)
 }
 /** New stones win where they would overlap old ones. */
-function clearOf(old: Stone[], fresh: Stone[]) {
+export function clearOf(old: Stone[], fresh: Stone[]) {
   const { seat } = get(), keep = old.filter((a) => !fresh.some((b) => Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) < (a.d + b.d) / 2 + seat.extra + seat.metal - 0.01))
   return { freed: old.length - keep.length, stones: [...keep, ...fresh] }
 }
