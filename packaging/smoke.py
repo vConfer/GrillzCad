@@ -50,7 +50,9 @@ def make_a_grill():
     p = x["stones"].reshape(-1, 6)
     assert len(p) > 20
     stones = np.c_[p, np.full(len(p), 1.3), np.zeros(len(p))].astype(np.float32)
-    text = dict(kind="text", text="G", font="bundled:Anton.ttf", size=1, height=0.2, raised=False, p=p[0, :3].tolist(), n=p[0, 3:].tolist())
+    left = p[p[:, 0] < p[:, 0].mean()]                                    # a letter in the middle of one tooth
+    at = left[np.linalg.norm(left[:, :3] - left[:, :3].mean(axis=0), axis=1).argmin()]
+    text = dict(kind="text", text="G", font="bundled:Anton.ttf", size=1, height=0.2, raised=False, p=at[:3].tolist(), n=at[3:].tolist())
     m, cut = run("set_jewelry", {**one, "params": {"items": [text]}}, {**g, "stones": stones})
     assert m["report"]["watertight"] and m["report"]["pieces"] == 1
     m, _ = run("casting_check", {**one, "params": {"up": [0, 1, 0]}}, cut)

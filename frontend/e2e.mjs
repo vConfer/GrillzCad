@@ -433,6 +433,7 @@ try {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+i')])
     await chooser.setFiles({ name: 'nomad.stl', mimeType: 'model/stl', buffer: data })
     await page.getByText('Which unit was the file made in?').waitFor({ timeout: 30_000 })
+    await page.getByRole('radio', { name: 'A scan or another model' }).click()
     await page.getByRole('radio', { name: 'Match first import' }).or(page.getByRole('radio', { name: /Keep|file/ })).first().click()
     await page.locator('dialog button.primary').click()
     await idle()
