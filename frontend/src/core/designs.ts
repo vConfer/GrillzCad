@@ -104,7 +104,7 @@ export async function applyDesign() {
   const t = get().designTool, scan = scanOf(plain), known = teethUnder(plain), teeth = known.filter((x) => t.teeth[x.key] && !isPlain(t.teeth[x.key]))
   if (!teeth.length) return toast('info', 'Every tooth is plain. Pick teeth and choose a look for them first.')
   const upper = scan?.regions?.kind === 'teeth' && scan.regions.arch === 'upper'
-  const params = { floor: get().seat.floor, teeth: teeth.map((x) => ({ ...t.teeth[x.key], key: x.key, spot: scan ? undefined : t.spots[x.key],
+  const params = { floor: get().seat.floor, teeth: teeth.map((x) => ({ ...t.teeth[x.key], key: x.key, name: x.name, spot: scan ? undefined : t.spots[x.key],
     // scans stand with the biting edge up, so on an upper arch pictures are turned to be upright in the mouth
     turn: t.teeth[x.key].turn + (upper ? 180 : 0), dx: t.teeth[x.key].dx * (upper ? -1 : 1), dy: t.teeth[x.key].dy * (upper ? -1 : 1) })) }
   const e = encode(scan ? [plain, scan] : [plain])

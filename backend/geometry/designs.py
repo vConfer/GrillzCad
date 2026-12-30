@@ -6,6 +6,8 @@ their width on the curved metal and shapes keep their proportions. Windows are c
 the wall, only as deep as the wall is there, so the back of the cap stays whole. Textures go into the
 metal, never out of it, and stop where they would leave less than `floor` mm of wall.
 """
+from contextlib import contextmanager
+
 import manifold3d as m3
 import numpy as np
 from scipy import ndimage
@@ -26,11 +28,21 @@ class DesignError(ValueError):
     pass
 
 
+@contextmanager
+def _about(teeth, key):
+    """Say which tooth an error is about."""
+    try:
+        yield
+    except (DesignError, ChartError) as e:
+        name = teeth[key].get("name")
+        raise DesignError(f"Tooth {name}: {e}" if name else str(e)) from None
+
+
 def spec_of(raw):
     """A design with every value in its range."""
     num = lambda k, d, lo, hi: float(np.clip(float(raw.get(k, d) if raw.get(k) is not None else d), lo, hi))
     pick = lambda k, among: raw.get(k) if raw.get(k) in among else among[0]
-    return dict(face=pick("face", FACES), frame=num("frame", 1.2, 0.3, 5), corner=num("corner", 1.0, 0, 4), soft=num("soft", 0.15, 0, 0.5),
+    return dict(name=str(raw.get("name") or "")[:20], face=pick("face", FACES), frame=num("frame", 1.2, 0.3, 5), corner=num("corner", 1.0, 0, 4), soft=num("soft", 0.15, 0, 0.5),
                 shape=pick("shape", SHAPES), size=num("size", 100, 15, 100), turn=num("turn", 0, -360, 360), dx=num("dx", 0, -8, 8), dy=num("dy", 0, -8, 8),
                 bars=int(num("bars", 2, 1, 12)), bar=num("bar", 0.8, 0.3, 4), angle=num("angle", 0, -180, 180), cross=bool(raw.get("cross")),
                 texture=pick("texture", TEXTURES), depth=num("depth", 0.25, 0.03, 1), scale=num("scale", 1.2, 0.4, 6), rim=num("rim", 0.3, 0, 3),
@@ -324,7 +336,8 @@ def apply(v, f, labels, matrix, teeth, areas_of, floor=0.3, progress=lambda x, m
         near = areas_of.near(world)
         lift = np.zeros(len(v))
         for k in fangs:
-            lift = np.maximum(lift, grow_fang(world, f, labels, near, k, areas_of.out(k), teeth[k]["fang"], teeth[k]["sharp"]))
+            with _about(teeth, k):
+                lift = np.maximum(lift, grow_fang(world, f, labels, near, k, areas_of.out(k), teeth[k]["fang"], teeth[k]["sharp"]))
             report[k]["longer"] = float(lift[near == k].max())
         v = v + lift[:, None] * up
     rough = [k for k, s in teeth.items() if s["face"] == "texture"]
@@ -340,7 +353,8 @@ def apply(v, f, labels, matrix, teeth, areas_of, floor=0.3, progress=lambda x, m
         move = np.zeros_like(v)
         for k in rough:
             s = teeth[k]
-            chart = _chart(v, areas, k, up)
+            with _about(teeth, k):
+                chart = _chart(v, areas, k, up)
             chart.tidy(0.3)
             wall = walls(metal, chart)
             uv = chart.uv
@@ -358,10 +372,12 @@ def apply(v, f, labels, matrix, teeth, areas_of, floor=0.3, progress=lambda x, m
         tools = []
         for i, k in enumerate(cut):
             progress(0.4 + 0.4 * i / len(cut), f"Cutting the openings, {i + 1} of {len(cut)}")
-            chart = _chart(v, areas, k, up)
+            with _about(teeth, k):
+                chart = _chart(v, areas, k, up)
             chart.tidy(0.3)
             chart.calm_normals(1.2)
-            shape = window(chart, teeth[k])
+            with _about(teeth, k):
+                shape = window(chart, teeth[k])
             wall = walls(metal, chart)
             if not np.isfinite(wall).any():
                 raise DesignError("This metal is solid, without a fitting surface behind the front, so nothing can be opened.")
