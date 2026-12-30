@@ -88,7 +88,23 @@ On the real scan, front six teeth, wall 1.2 mm: 188 flush stones of 1.3 mm, 12 o
 On the real scan, the set with 176 stones: 840.9 mm³, 10.99 g in 14K yellow gold (13.07 g/cm³), 1.34 ct of moissanite. The check takes about 45 s and finds one wall of 0.29 mm and one sharp sliver. The pattern with 1.8 % shrinkage and 0.05 mm for polishing is 43.07 instead of 42.20 mm wide and has no crossing triangles.
 Checked against known answers: thin walls and gaps, islands, hollows, the size of patterns within 0.0002 mm, distances on a sphere, a cylinder and a box, carats against the usual 6.5 mm = 1 ct. The installer is built, installed, started, used to make a grill with stones, and removed again on a Windows machine at GitHub for every change.
 
+## Version 0.6: full coverage, 2D chart, designs (done)
+
+| Area | Working |
+| --- | --- |
+| Filling | Smaller stones where the chosen size does not fit; sizes chosen by the wall; tooth sides included; one even row around openings |
+| 2D chart | All teeth flat in real proportions, edits stones and prongs with the 3D view following: select, move, place, paint, row, erase, fill, clear, copy, mirror; sizes by color; drawing in real size |
+| Designs | Per tooth: open face, bars, lattice, six window shapes, four textures, fangs; can be changed at any time; stones on unchanged teeth stay |
+
+On the real scan, wall 1.2 mm: 243 stones (200 of 1.3 mm, 43 from 0.8 to 1.2 mm) instead of 176, all seats with at least 0.30 mm below. The largest bare circle inside the rim is 1.15 mm wide, before up to 2 mm. Filling takes about 25 s. Six open faces with a 2.2 mm frame take about 10 s and carry 136 stones. Both sets are one closed piece after building.
+Checked against known answers on a hollow ball with a 1 mm wall: frame width, open area, direction of the shapes, depth of textures, wall left, spacing of the row around an opening.
+
 ## Known limits
+
+- A grill with open faces is weaker than a closed one. The app measures frames and walls, but not strength.
+- Fangs and textures are not checked against the other jaw. Fangs make the bite higher.
+- A design is made from the plain grill. Sculpting done on the designed copy is lost when it is updated.
+- The 2D chart shows the fronts of the teeth. Stones on the back or in the grooves can only be edited in 3D.
 
 - Densities are typical values. Alloys of the same karat differ by a few percent, and so does the weight.
 - The casting check knows sizes, not metal flow: it cannot predict porosity, or say where a sprue belongs.

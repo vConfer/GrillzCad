@@ -61,6 +61,22 @@ The ranges are under *Limits*. A grill made in another program, such as Nomad Sc
 
 The fit check compares two digital shapes. Scanning, printing, casting and polishing all add their own errors, so always try on a printed piece before you cast.
 
+## Open faces and other designs
+
+*Design* (`Y`) gives each tooth of a grill its own look. Pick teeth on the grill or in the panel, choose a look, set its sizes and press *Make the design*. The plain grill is kept, and *Update the design* makes it again after a change.
+
+| Look | What it does |
+| --- | --- |
+| Open face | A frame around the tooth, the front stays open |
+| Bars, Lattice | An open face with one or more bars, upright, turned or crossing |
+| Heart, Star, Diamond, Cross, Drop, Oval | A window of that shape, as large as the frame allows |
+| Diamond cut, Nugget, Hammered, Fluted | Textures cut into the metal; the grill gets no thicker, and 0.3 mm of wall stays |
+| Fang | Draws the biting edge out to a point; can be added to any look |
+
+*Fill the fronts with stones* sets one even row around every opening and covers closed teeth. The button under *Frame width* sets the frame that a row of your stones needs, about 2.2 mm for 1.3 mm stones.
+
+Your own shells work as well: they must be closed solids with a hollow inside. Click the front of each tooth to mark it. Fangs need a grill made from a scan.
+
 ## Stones, prongs and text
 
 These tools work on a grill, or on any other closed solid, also one imported from Nomad Sculpt. You arrange everything first; nothing is cut until you press *Build into the metal*. That makes a new object and keeps your metal with its layout, so you can go back, change something and build again.
@@ -68,10 +84,19 @@ These tools work on a grill, or on any other closed solid, also one imported fro
 **Stones** (`D`)
 
 1. Choose the diameter and the setting: *Flush*, *Pavé*, *Bead* or *Prong*.
-2. *Fill all teeth*, *Fill one tooth*, fill a masked area or the inside of a closed curve, or set a *Row on the curve*. Or place and paint stones by hand. *Between stones* is the smallest metal between two seats and *Rim* the metal left at the edge of the tooth.
+2. *Fill all teeth*, *Fill one tooth*, fill a masked area or the inside of a closed curve, or set a *Row on the curve*. Or place and paint stones by hand. *Between stones* is the smallest metal between two seats and *Rim* the metal left at the edge of the tooth. *Fill gaps with smaller stones* closes the places where the chosen size does not fit, and *Only sizes the metal can carry* takes a smaller stone where the wall is too thin for a large one.
 3. *Select* moves stones along the surface. The panel then tilts, raises or resizes them.
 4. *Metal check* measures the wall under every seat. Red seats break through or overlap, orange ones leave too little metal.
 5. *Seat* holds the seat diameter, depth, girdle position, bearing, pavilion clearance, casting allowance and the opening at the back. *Stone proportions* describes your actual stones; measure a few.
+
+**The 2D chart** (*Edit on a 2D chart*, in Stones and Prongs) lays every tooth flat below the 3D view, in real proportions. Both show the same layout, so a change on one side is a change on the other.
+
+- *Select* (click, Shift, or drag a box), *Place*, *Paint*, *Row* (drag a line) and *Erase*. Drag a selected stone to move all selected ones. The wheel zooms, the right mouse button moves the sheet.
+- Colors show the sizes; click a size in the list to select all of its stones. A red or orange ring is a warning of the metal check.
+- Click a tooth to *Fill* or *Clear* it, or to *Copy* or *Mirror* its layout to another tooth.
+- *Prongs* at the top switches to placing, moving and erasing prongs.
+- The disk button saves the chart as an SVG drawing in real size with a list of stones, for the bench. Print it at 100 %.
+- On your own shell without a scan, press *Add an area* and click a tooth of it.
 
 **A flush 1.3 mm stone needs a wall of about 1.2 mm**: 0.22 mm down to the girdle, 0.64 mm for the rest of the seat, and 0.3 mm of metal below. In a 0.8 mm grill nearly every seat breaks through to the tooth. The panel offers to build the grill again with a thicker wall. Smaller stones also help: a 0.8 mm stone needs about 0.85 mm.
 
@@ -119,7 +144,7 @@ backend/             Python, FastAPI
   protocol.py          binary mesh format, also used for .gcad project files
   geometry/            topology, repair, distance fields, booleans (Manifold), checks,
                        segmentation, shell, surface curves, offsets, fitting
-                       stone seats, stone layout, lettering, casting checks
+                       stone seats, stone layout, tooth designs, lettering, casting checks
   desktop.py           starts the server and a window of its own
   assets/fonts/        free fonts (Open Font License)
   ops/                 the operations the interface can call
