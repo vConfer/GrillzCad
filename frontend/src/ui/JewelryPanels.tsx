@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import {
-  addFont, autoBeads, backToLayout, buildSetting, changeItem, changeProngs, changeStones, clearProngs, clearStones, currentCheck, fillStones, isLaidOut, loadFonts, loadLogo, misfits,
+  addFont, autoBeads, backToLayout, buildSetting, changeItem, changeProngs, changeStones, clearProngs, clearStones, currentCheck, fillStones, isLaidOut, loadFonts, loadLogo, misfits, PATTERNS,
   removeItem, removeProngs, removeStones, rowOnCurve, scanOf, selectedItem, setBeads, setGem, setSeat, setStoneTool, setStyle, setTextTool, settingOf, shapedOf, snapAll,
   stonesAsObject, thickenGrill,
 } from '../core/jewelry'
@@ -61,8 +61,7 @@ export function StonesPanel() {
       <ChartButton />
       <Section id="fill" title="Fill an area">
         <Segmented label="Area" value={t.area} onChange={(area) => setStoneTool({ area })} options={[{ value: 'teeth', label: 'Tooth fronts' }, { value: 'mask', label: 'Masked', title: 'The area painted with the Mask brush' }, { value: 'curve', label: 'In curve', title: 'Inside a closed curve' }]} />
-        <Segmented label="Pattern" value={t.pattern} onChange={(pattern) => setStoneTool({ pattern })} options={[
-          { value: 'pave', label: 'Staggered', title: 'Pavé: each stone sits between two of the next row' }, { value: 'rows', label: 'Rows', title: 'Straight rows from side to side' }, { value: 'outline', label: 'Outline', title: 'Rows that follow the shape of the tooth' }]} />
+        <Segmented label="Pattern" value={t.pattern} onChange={(pattern) => setStoneTool({ pattern })} options={PATTERNS} />
         <Slider label="Rim" unit="mm" min={0} max={2} value={t.margin} onChange={(margin) => setStoneTool({ margin })} title="Metal between the stones and the edge of the tooth" />
         <Slider label="Between stones" unit="mm" min={0} max={1} value={seat.metal} onChange={(metal) => setSeat({ metal })} title="Smallest metal between two seats" />
         <Toggle label="Fill gaps with smaller stones" checked={t.gaps} onChange={(gaps) => setStoneTool({ gaps })} title="Where the chosen size does not fit, the largest smaller one goes in" />

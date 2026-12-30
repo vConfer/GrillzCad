@@ -79,7 +79,7 @@ export interface SectionTool {
 }
 
 export interface StoneTool {
-  tool: 'select' | 'place' | 'paint' | 'erase'; diameter: number; area: 'teeth' | 'mask' | 'curve'; pattern: 'pave' | 'rows' | 'outline'
+  tool: 'select' | 'place' | 'paint' | 'erase'; diameter: number; area: 'teeth' | 'mask' | 'curve'; pattern: 'grid' | 'pave' | 'rows' | 'outline'
   /** metal between the stones and the edge of the area */ margin: number
   angle: number; /** brush */ radius: number; selected: string[]
   /** also use smaller stones, down to `smallest`, where the chosen size leaves metal bare */ gaps: boolean; smallest: number
@@ -204,7 +204,7 @@ export const useStore = create<State>()(subscribeWithSelector((): State => ({
     hideScan: false, paint: false, radius: 1.2, relief: 0.05 },
   fitResult: null, undercutResult: null, section: { kind: 'upright', angle: 0, at: [0, 0, 0], clip: true, flip: false },
   gem: GEMS.ideal.gem, seat: DEFAULT_SEAT, beads: DEFAULT_BEADS,
-  stoneTool: { tool: 'select', diameter: 1.3, area: 'teeth', pattern: 'pave', margin: 0.2, angle: 0, radius: 2, selected: [], raised: true, gaps: true, smallest: 0.8, thick: true }, designTool: { of: null, picked: [], teeth: {}, spots: {} }, chart: null, chartOpen: false,
+  stoneTool: { tool: 'select', diameter: 1.3, area: 'teeth', pattern: 'grid', margin: 0.2, angle: 0, radius: 2, selected: [], raised: true, gaps: true, smallest: 0.8, thick: true }, designTool: { of: null, picked: [], teeth: {}, spots: {} }, chart: null, chartOpen: false,
   prongTool: { tool: 'place', d: 0.4, h: 0.2, selected: [] },
   textTool: { kind: 'text', text: 'GRAND', font: 'bundled:Anton.ttf', contours: null, logoName: '', picture: null, size: 2, spacing: 0, height: 0.3, raised: true,
     even: 0.4, invert: false, threshold: 0.5, selected: null, letter: null },

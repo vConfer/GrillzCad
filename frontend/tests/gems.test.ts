@@ -51,6 +51,18 @@ describe('stones', () => {
     for (const p of [...own, ...shared]) { expect(Math.hypot(...p.p)).toBeCloseTo(5, 1); expect(p.auto).toBe(true) }
     expect(placeBeads(m, stones, seat, { ...beads, style: 'none' }, id)).toHaveLength(0)
   })
+  it('stones in a grid get a bead in all four corners', () => {
+    const m = sphere(60), pitch = 1.45, stones: Stone[] = []
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const p = new Vector3(i * pitch, j * pitch, 60).setLength(60)
+      stones.push(newStone(id(), { p, n: p.clone().normalize(), bend: 0, inner: false }, 1.3))
+    }
+    const all = placeBeads(m, stones, seat, { ...DEFAULT_BEADS, style: 'shared' }, id), r = 0.675 + DEFAULT_BEADS.d / 2
+    const middle = all.map((p) => new Vector3(...p.p)).filter((p) => p.distanceTo(new Vector3(0, 0, 60)) < r + 0.05)
+    expect(middle).toHaveLength(4)
+    for (const p of middle) expect(Math.abs(Math.abs(p.x) - Math.abs(p.y))).toBeLessThan(0.05)
+    for (const p of all) for (const s of stones) expect(new Vector3(...p.p).distanceTo(new Vector3(...s.p))).toBeGreaterThan(0.75)
+  })
   it('a layout follows its object and snaps back to the surface', () => {
     const { m, stones } = paint(2), st = { ...EMPTY, stones }
     const moved = mapSetting(st, new Matrix4().makeTranslation(1, 2, 3))!

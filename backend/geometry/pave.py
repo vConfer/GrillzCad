@@ -299,6 +299,95 @@ def straight(field, angle=0.0, choices=1):
     return out[:choices] if choices > 1 else out[0]
 
 
+def grid(field, angle=0.0, choices=1):
+    """
+    Straight rows and columns, stones level with each other as on a chessboard. The turn, the place and a
+    little slack between the columns are chosen so that as many stones as possible fit.
+    Returns a list of (stones, cells): cells are all crossings of the lines, also those past the edge, where
+    `ends` may put a smaller stone.
+    """
+    p, c = field.pitch, field.chart
+    size = (np.array(field.edge.shape) * c.pitch).max()
+    n = int(size / p) + 3
+    i, j = (x.ravel() for x in np.meshgrid(np.arange(-n, n + 1), np.arange(-n, n + 1), indexing="ij"))
+    lo, hi = c.lo, c.lo + np.array(field.edge.shape) * c.pitch
+    found = []
+    for turn in np.radians([0, -4, 4, -8, 8]):
+        s, k = np.sin(angle + turn), np.cos(angle + turn)
+        for wide in (1.015, 1.035, 1.06):
+            for a in np.arange(8) / 8:
+                for b in np.arange(8) / 8:
+                    q = np.stack([(j + a) * p * wide, (i + b) * p * 1.015], 1) @ np.array([[k, s], [-s, k]])
+                    near = np.flatnonzero((q > lo).all(1) & (q < hi).all(1))
+                    room = field.read(q[near])[3]
+                    # a stone counts whole when it fits, and in part when it nearly does: a smaller one goes there
+                    worth = np.clip(1 + room / (0.5 * p), 0, 1).sum() * 0.35 + (room > -0.03 * p).sum() - 60 * abs(turn)
+                    found.append((worth, len(found), q[near], i[near], j[near], wide))
+    found.sort(key=lambda x: (-x[0], x[1]))
+    out = []
+    for _, _, q, a, b, wide in found[:choices]:
+        ok = field.read(q)[3] > -0.75 * p
+        q, a, b = q[ok], a[ok], b[ok]
+        q = _even_grid(field, q, a, b, wide)
+        inside = field.read(q)[3] > -0.02
+        out.append((field.allowed(q[inside]), q))
+    return out
+
+
+def _even_grid(field, q, i, j, wide, rounds=120):
+    """Make the steps along the rows and the columns equal on the curved metal, keeping the lines smooth."""
+    at = {x: k for k, x in enumerate(zip(i.tolist(), j.tolist()))}
+    pairs = lambda di, dj: np.array([(k, at[(a + di, b + dj)]) for (a, b), k in at.items() if (a + di, b + dj) in at]).reshape(-1, 2)
+    p = field.pitch
+    across, up, d1, d2 = pairs(0, 1), pairs(1, 0), pairs(1, 1), pairs(1, -1)
+    slant = np.hypot(wide, 1.015) * p
+    links = np.vstack([across, up, d1, d2]).astype(int)
+    want = np.r_[np.full(len(across), wide * p), np.full(len(up), 1.015 * p), np.full(len(d1) + len(d2), slant)]
+    weight = np.r_[np.full(len(across) + len(up), 0.5), np.full(len(d1) + len(d2), 0.15)]
+    many = np.maximum(np.bincount(links.ravel(), np.repeat(weight, 2), len(q)), 0.5)
+    q = q.copy()
+    for r in range(rounds):
+        g, a, b, _, _ = field.read(q)
+        d = g[links[:, 0]] - g[links[:, 1]]
+        l = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+        # the last rounds only see to it that no two seats are too close
+        lack = want - l if r < rounds * 2 // 3 else np.maximum(1.003 * p - l, 0)
+        push = (np.where(lack > 0, 1.3, 0.7) * weight * lack / l)[:, None] * d
+        move = np.stack([np.bincount(links[:, 0], push[:, k], len(q)) - np.bincount(links[:, 1], push[:, k], len(q)) for k in range(3)], 1)
+        step = np.stack([(a * move).sum(1), (b * move).sum(1)], 1) / many[:, None]
+        far = np.linalg.norm(step, axis=1, keepdims=True)
+        q += step * np.minimum(1, 0.1 * p / np.maximum(far, 1e-9)) * 0.6
+    return q
+
+
+def ends(field, cells, reach):
+    """
+    Smaller stones for the crossings of a grid that are still free: each as close to its crossing as it fits,
+    so that rows and columns go on to the edge. cells (n, 2); reach: mm it may move.
+    """
+    c = field.chart
+    spots = np.argwhere(field.room > 0)
+    if not len(spots) or not len(cells):
+        return np.zeros((0, 2))
+    uv = c.lo + spots * c.pitch
+    g = field.girdle[spots[:, 0], spots[:, 1]]
+    free = np.ones(len(g), bool)
+    if field.blocked is not None:
+        free[_near(g, *field.blocked)[0]] = False
+    out = []
+    d, _ = cKDTree(uv[free]).query(cells) if free.any() else (np.full(len(cells), np.inf), None)
+    for k in np.argsort(d):
+        if d[k] > reach:
+            break
+        far = np.linalg.norm(uv - cells[k], axis=1)
+        far[~free] = np.inf
+        m = far.argmin()
+        if far[m] <= reach:
+            out.append(uv[m])
+            free &= np.linalg.norm(g - g[m], axis=1) >= field.pitch
+    return np.array(out).reshape(-1, 2)
+
+
 def _row(field, turn, y, x0, x1):
     p = field.pitch
     x = np.arange(x0, x1 + 0.02, 0.02)
@@ -391,7 +480,7 @@ def ring(field, hole):
     return best[1], best[0]
 
 
-PATTERNS = {"pave": straight, "loose": staggered, "rows": rows, "outline": outline_rows}
+PATTERNS = {"grid": lambda field, angle=0.0: grid(field, angle)[0][0], "pave": straight, "loose": staggered, "rows": rows, "outline": outline_rows}
 
 
 class Suitable:
@@ -501,12 +590,17 @@ def cover(v, f, sizes, gem, seat, margin, pattern="pave", angle=0.0, stay=None, 
         if field.room.max() <= 0 or not full:
             return []
         if i:
+            if cells is not None:
+                open_ = cKDTree(q_all).query(cells)[0] > 0.6 * fields[0].pitch if len(q_all) else np.ones(len(cells), bool)
+                return [field.allowed(ends(field, cells[open_], 0.45 * fields[0].pitch))]
             return [field.allowed(_snug(field))]
+        if pattern == "grid":
+            return grid(field, np.radians(angle), choices=3)
         if pattern == "pave" and len(sizes) > 1:                  # one size alone packs denser when it may shift
             return straight(field, np.radians(angle), choices=4)
         return [PATTERNS["loose" if pattern == "pave" else pattern](field, np.radians(angle))]
 
-    gp2, gd2, best = gp, gd, None
+    gp2, gd2, best, cells, q_all = gp, gd, None, None, np.zeros((0, 2))
     hole = windows(chart)
     first = None
     if hole is not None:                                          # a frame gets one clean row, in the largest size that goes all round
@@ -526,6 +620,7 @@ def cover(v, f, sizes, gem, seat, margin, pattern="pave", angle=0.0, stay=None, 
         shift = 0
         starts = [q for q in lay(0, sizes[0]) if len(q)] or [np.zeros((0, 2))]
     for start in starts:
+        start, cells = start if isinstance(start, tuple) else (start, None)
         q_all, d_all, gp2, gd2 = np.zeros((0, 2)), np.zeros(0), gp, gd
         for i, d in enumerate(sizes):
             q = start if i == 0 else (lay(i, d) or [np.zeros((0, 2))])[0]

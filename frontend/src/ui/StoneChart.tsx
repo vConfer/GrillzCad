@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { addLine, areaAt, copyTooth, footingAt, isCurrent, lift, lineOfStones, locate, onArea, openChart, saveChart, sizesOf, type ChartArea, type Spot, type StoneChart, type V2 } from '../core/chart'
 import { newId, type MeshObject } from '../core/actions'
 import { gapTo, newStone, paintStones, type Setting } from '../core/gems'
-import { currentCheck, editSetting, fillStones, keepBeads, metal, removeStones, scanOf, setStoneTool, settingOf } from '../core/jewelry'
+import { currentCheck, editSetting, fillStones, keepBeads, metal, PATTERNS, removeStones, scanOf, setStoneTool, settingOf } from '../core/jewelry'
 import { activeMesh, get, set, toast, useStore } from '../core/store'
 import { viewport } from '../viewport/instance'
 import { mm, NumberField, Segmented } from './controls'
@@ -40,6 +40,7 @@ export function StoneChartPanel() {
     for (let i = 2; i < a.nu; i += 3) for (let j = 2; j < a.nv; j += 3) if (a.m[i * a.nv + j]) { const w = -Math.hypot(i - a.nu / 2, j - a.nv / 2) + 1e6; if (w > best) { best = w; at = [a.lo[0] + i * a.step, a.lo[1] + j * a.step] } }
     return lift(a, ...at).p.toArray()
   }
+  const layout = <select aria-label="Layout for filling" value={t.pattern} title={PATTERNS.find((x) => x.value === t.pattern)!.title} onChange={(e) => setStoneTool({ pattern: e.target.value as typeof t.pattern })}>{PATTERNS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
   return (
     <section className="chart" aria-label="Stone chart">
       <header>
@@ -69,11 +70,12 @@ export function StoneChartPanel() {
       <footer>
         {copy ? <span className="chart-note">Click the tooth that gets this layout. <button onClick={() => setCopy(null)}>Cancel</button></span> : area ? <>
           <span>Tooth {area.name}: {onTooth}</span>
+          {layout}
           <button disabled={busy} onClick={() => void fillStones(middle(area))} title="Fill this tooth with the settings on the right"><SprayCan size={14} />Fill</button>
           <button disabled={!onTooth} onClick={() => setCopy({ from: area.key, mirror: false })} title="Same layout on another tooth"><Copy size={14} />Copy to…</button>
           <button disabled={!onTooth} onClick={() => setCopy({ from: area.key, mirror: true })} title="Mirror image on another tooth"><FlipHorizontal2 size={14} />Mirror to…</button>
           <button disabled={!onTooth} onClick={() => removeStones(onArea(chart!, st.stones, area.key).map((x) => x.id))}><Trash2 size={14} />Clear</button>
-        </> : <span>Click a tooth to fill, copy, mirror or clear it.</span>}
+        </> : <>{layout}{scan && t.area === 'teeth' && current && <button disabled={busy} onClick={() => void fillStones()} title="Fill every tooth with the settings on the right"><SprayCan size={14} />Fill all teeth</button>}<span>Click a tooth to work on it alone.</span></>}
         <span className="sizes">{sizes.map((s) => <button key={s.d} title="Select all of this size" onClick={() => { set({ mode: 'stones' }); setStoneTool({ tool: 'select', selected: st.stones.filter((x) => x.d.toFixed(2) === s.d).map((x) => x.id) }) }}><i style={{ background: s.colour }} />{s.d} mm × {s.count}</button>)}
           {!sizes.length && 'No stones yet'}</span>
       </footer>

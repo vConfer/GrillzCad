@@ -1,5 +1,5 @@
 ; Inno Setup recipe: ISCC packaging\installer.iss   (needs dist\GrandCouerCAD from PyInstaller)
-#define Version "0.6.0"
+#define Version "0.6.1"
 [Setup]
 AppId={{6E0D2C1B-7A53-4E0C-9B3B-6C1D8C2C5A17}
 AppName=Grand Couer CAD

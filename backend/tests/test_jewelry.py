@@ -124,7 +124,7 @@ def test_prongs_are_real_metal(plate):
         assert r["volume"] - r["volume_before"] == pytest.approx(2 * one, rel=0.03)
 
 
-@pytest.mark.parametrize("pattern", ["pave", "rows", "outline"])
+@pytest.mark.parametrize("pattern", ["grid", "pave", "rows", "outline"])
 def test_filled_stones_keep_their_distance(ball, pattern):
     v, f = ball
     area = cap(v, f, 2.6)
@@ -138,7 +138,7 @@ def test_filled_stones_keep_their_distance(ball, pattern):
     edge = 5 * (np.arccos(2.6 / 5) - np.arccos(p[:, 2] / 5))
     assert edge.min() > SEAT.radius(d) + 0.2 - 0.25                            # the edge itself follows the triangles
     share = len(p) * pitch ** 2 * np.sqrt(0.75) / (2 * np.pi * 5 * (5 - 2.6))
-    assert share > {"pave": 0.62, "rows": 0.5, "outline": 0.58}[pattern]
+    assert share > {"grid": 0.5, "pave": 0.62, "rows": 0.5, "outline": 0.58}[pattern]
     c = jewelry.check(jewelry.Metal(v, f), np.c_[p, n, np.full(len(p), d), np.zeros(len(p))], GEM, SEAT)
     assert c["between"].min() > SEAT.metal - 0.02
 
@@ -235,6 +235,23 @@ def grill(client):  # noqa: F811
     teeth = [t["label"] for t in m["teeth"] if t["fdi"] in (31, 41)]
     _, g = run(client, "grill_shell", {**ONE, "params": {"teeth": teeth, "pitch": 0.2, "thickness": 1.3, "auto_direction": True}}, scan, 120)
     return scan, g
+
+
+def test_a_grid_has_straight_rows_and_columns(ball):
+    v, f = ball
+    v = v * 4                                                                   # nearly flat, 20 mm radius
+    area = cap(v / 4, f, 4.85)
+    p, n, d, _, rep = pave.cover(v, area, [1.3, 1.2, 1.1, 1.0, 0.9, 0.8], GEM, SEAT, 0.2, "grid")
+    big, pitch = p[d == 1.3], 2 * SEAT.radius(1.3) + SEAT.metal
+    assert len(big) > 12 and (d < 1.3).any() and rep["bare"] < 1.6              # smaller ones only finish the rows
+    k = np.linalg.norm(big[:, :2], axis=1).argmin()
+    w = big[np.linalg.norm(big - big[k], axis=1) < 1.2 * pitch] - big[k]        # the four neighbours of the middle stone
+    assert len(w) == 5
+    turn = np.degrees(np.arctan2(w[:, 1], w[:, 0]))[np.linalg.norm(w, axis=1) > 0.1]
+    assert np.abs((turn + 45) % 90 - 45).max() < 10
+    for axis in (0, 1):                                                         # every row and column is a clear line
+        x = np.sort(big[:, axis])
+        assert (np.diff(x) > 0.5 * pitch).sum() == len(np.unique(np.round((x - x[0]) / pitch))) - 1
 
 
 def test_a_grill_is_filled_and_cut(client, grill):  # noqa: F811

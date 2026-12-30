@@ -56,6 +56,7 @@ Each phase ends with working, tested tools. What is done and what is known to be
 
 ## Version 0.6: full coverage, 2D chart, designs (done)
 
+- **Grid** (`pave.py`, `grid`, `ends`): a square net is tried in 960 turns and places, level ones preferred, then relaxed on the curved metal so that all steps are equal. Crossings where the main size does not fit, by room or by wall, get the largest smaller stone that does.
 - **No bare metal** (`pave.py`, `cover`): the main size is laid as one even honeycomb, tried in 108 positions. The best four are completed with ever smaller sizes, each stone put into the tightest free corner, and the layout that covers most wins. `Suitable` measures the largest seat that the wall carries at every spot.
 - **2D chart** (`stone_chart`, `frontend/src/core/chart.ts`): the flat maps used for packing are sent to the interface as grids of surface points. The chart holds no stones of its own: places are looked up in the grid in both directions and snapped to the mesh, so 2D and 3D cannot drift apart.
 - **Designs** (`backend/geometry/designs.py`): numbers per tooth, stored with the object and made from the plain grill every time. Openings are outlined on the flat map and cut along the normals, only as deep as the wall is there. Their walls carry a label of their own, so stones keep off them.

@@ -76,6 +76,7 @@ input[type=color] { width: 34px; height: 22px; padding: 0; border: 0; background
 .chart button.icon[aria-pressed=true] { background: var(--accent-soft); }
 .chart-kind { width: 150px; }
 .chart .number { width: 84px; }
+.chart > footer select { width: 100px; flex: none; min-height: 25px; padding: 2px 8px; }
 .chips.looks { display: grid; grid-template-columns: repeat(3, 1fr); }
 .sizes { flex: 1 1 auto; justify-content: flex-end; display: flex; flex-wrap: wrap; gap: 2px; font-variant-numeric: tabular-nums; }
 .sizes button { background: none; }

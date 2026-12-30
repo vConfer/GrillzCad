@@ -84,7 +84,7 @@ These tools work on a grill, or on any other closed solid, also one imported fro
 **Stones** (`D`)
 
 1. Choose the diameter and the setting: *Flush*, *Pavé*, *Bead* or *Prong*.
-2. *Fill all teeth*, *Fill one tooth*, fill a masked area or the inside of a closed curve, or set a *Row on the curve*. Or place and paint stones by hand. *Between stones* is the smallest metal between two seats and *Rim* the metal left at the edge of the tooth. *Fill gaps with smaller stones* closes the places where the chosen size does not fit, and *Only sizes the metal can carry* takes a smaller stone where the wall is too thin for a large one.
+2. *Fill all teeth*, *Fill one tooth*, fill a masked area or the inside of a closed curve, or set a *Row on the curve*. Or place and paint stones by hand. *Grid* lays level rows and straight columns with beads in every corner; *Offset* is a honeycomb and holds the most stones; *Rows* and *Outline* follow the width and the shape of the tooth. *Between stones* is the smallest metal between two seats and *Rim* the metal left at the edge of the tooth. *Fill gaps with smaller stones* closes the places where the chosen size does not fit, and *Only sizes the metal can carry* takes a smaller stone where the wall is too thin for a large one.
 3. *Select* moves stones along the surface. The panel then tilts, raises or resizes them.
 4. *Metal check* measures the wall under every seat. Red seats break through or overlap, orange ones leave too little metal.
 5. *Seat* holds the seat diameter, depth, girdle position, bearing, pavilion clearance, casting allowance and the opening at the back. *Stone proportions* describes your actual stones; measure a few.

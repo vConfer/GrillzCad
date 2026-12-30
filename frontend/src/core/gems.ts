@@ -183,7 +183,10 @@ export function paintStones(mesh: MeshData, stones: Stone[], at: Vector3, n: Vec
 }
 
 // ---- prongs and beads -----------------------------------------------------------------------------
-/** Beads for the stones: shared ones where three stones meet, and more where a stone has too few. */
+/**
+ * Beads for the stones: shared ones where three stones meet, a bead for each stone where the corner between
+ * four is too wide for one, and more where a stone has too few.
+ */
 export function placeBeads(mesh: MeshData, stones: Stone[], seat: Seat, b: Beads, id: () => string): Prong[] {
   if (b.style === 'none' || !stones.length) return []
   const at = stones.map((s) => v3(s.p)), r = stones.map((s) => seatRadius(s.d, seat)), out: Prong[] = [], pts: Vector3[] = []
@@ -201,6 +204,7 @@ export function placeBeads(mesh: MeshData, stones: Stone[], seat: Seat, b: Beads
     pts.push(q)
   }
   const crowded = (q: Vector3, d: number) => pts.some((p) => p.distanceTo(q) < 0.95 * d)
+  const square = new Set<number>() // stones of a grid, which want a bead in all four corners
   if (b.style === 'shared') {
     for (let i = 0; i < stones.length; i++) for (const j of near[i]) for (const k of near[j]) {
       if (!(i < j && j < k) || !near[i].includes(k)) continue
@@ -211,6 +215,16 @@ export function placeBeads(mesh: MeshData, stones: Stone[], seat: Seat, b: Beads
         ;[i, j, k].forEach((x, m) => q.addScaledVector(at[x].clone().sub(q).normalize(), 0.6 * (e[m] - mean)))
       }
       const room = Math.min(...[i, j, k].map((x) => q.distanceTo(at[x]) - r[x])), d = Math.max(b.d, 2 * (room + reach))
+      if (d > 1.5 * b.d && room < 0.32 * (r[i] + r[j] + r[k]) && !stones.some((_, x) => q.distanceTo(at[x]) < r[x])) {
+        for (const x of [i, j, k]) {
+          const p = at[x].clone().addScaledVector(q.clone().sub(at[x]).normalize(), r[x] + b.d / 2 - reach), f = footing(mesh, p, b.d / 2)
+          if (f.inner || f.bend > 50 || crowded(f.p, 0.8 * b.d)) continue // the four of a corner may touch
+          square.add(x)
+          add(f.p, f.n, b.d)
+          held[x].push(f.p)
+        }
+        continue
+      }
       if (d > 1.5 * b.d || room < -0.02 || stones.some((_, x) => x !== i && x !== j && x !== k && q.distanceTo(at[x]) < r[x])) continue
       const f = footing(mesh, q, d / 2)
       if (f.inner || f.bend > 50 || crowded(f.p, d)) continue
@@ -219,7 +233,7 @@ export function placeBeads(mesh: MeshData, stones: Stone[], seat: Seat, b: Beads
     }
   }
   for (let i = 0; i < stones.length; i++) {
-    const want = b.style === 'own' ? b.count : near[i].length ? 3 : 4, n = axisOf(stones[i]), [x, y] = tangents(n)
+    const want = b.style === 'own' ? b.count : near[i].length && !square.has(i) ? 3 : 4, n = axisOf(stones[i]), [x, y] = tangents(n)
     const angle = (q: Vector3) => { const d = q.clone().sub(at[i]); return Math.atan2(d.dot(y), d.dot(x)) }
     const free: { a: number; f: Footing }[] = []
     for (let k = 0; k < 48; k++) {

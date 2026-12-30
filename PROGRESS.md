@@ -63,7 +63,7 @@ Checked against shapes with known answers: clearance and overlap within 0.01 mm,
 
 | Area | Working |
 | --- | --- |
-| Stones | Sizes 0.8 to 2.0 mm and custom; place, paint, erase, select, move, tilt, raise, resize; snap to the surface; fill teeth, masked areas and curves; staggered, rows and outline patterns; rows on a curve; metal spacing |
+| Stones | Sizes 0.8 to 2.0 mm and custom; place, paint, erase, select, move, tilt, raise, resize; snap to the surface; fill teeth, masked areas and curves; grid, offset, rows and outline patterns; rows on a curve; metal spacing |
 | Seats | Real cutters with diameter, depth, girdle position, bearing, clearance, casting allowance, back opening; flush, pavé, bead and prong settings; own stone proportions |
 | Warnings | Seats that break through, leave too little metal or overlap; the wall that is needed; one click to build the grill thicker or leave the stones out |
 | Prongs | By hand or automatic, shared or per stone, rounded or tapered, joined to the metal |
@@ -98,6 +98,8 @@ Checked against known answers: thin walls and gaps, islands, hollows, the size o
 
 On the real scan, wall 1.2 mm: 243 stones (200 of 1.3 mm, 43 from 0.8 to 1.2 mm) instead of 176, all seats with at least 0.30 mm below. The largest bare circle inside the rim is 1.15 mm wide. Filling takes about 25 s. Six open faces with a 2.2 mm frame take about 10 s and carry 135 stones. Both sets are one closed piece after building.
 Checked against known answers on a hollow ball with a 1 mm wall: frame width, open area, direction of the shapes, depth of textures, wall left, spacing of the row around an opening.
+
+**0.6.1, grid layout:** level rows and straight columns as on a hand-set full-pave grill, now the standard layout, also chosen in the 2D chart. Each stone has a bead in all four corners. On the real scan: 214 stones, 162 of 1.3 mm, the smaller ones only at the ends of rows and columns. It holds fewer stones than the offset layout (243), because a square grid leaves more metal in the corners.
 
 ## Known limits
 

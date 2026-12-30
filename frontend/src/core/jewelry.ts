@@ -82,6 +82,10 @@ export function misfits(o: SceneObject): string[] {
 const toStones = (a: Float32Array, d: number | Float32Array): Stone[] => Array.from({ length: a.length / 6 }, (_, i) => ({
   id: newId(), p: [a[i * 6], a[i * 6 + 1], a[i * 6 + 2]] as V3, n: [a[i * 6 + 3], a[i * 6 + 4], a[i * 6 + 5]] as V3, d: typeof d === 'number' ? d : Number(d[i].toFixed(3)), tilt: [0, 0] as [number, number], lift: 0 }))
 
+export const PATTERNS: { value: StoneTool['pattern']; label: string; title: string }[] = [
+  { value: 'grid', label: 'Grid', title: 'Level rows and straight columns, with beads in every corner between four stones' },
+  { value: 'pave', label: 'Offset', title: 'Honeycomb: each stone sits between two of the next row. Holds the most stones' },
+  { value: 'rows', label: 'Rows', title: 'Each row is spread from edge to edge by itself' }, { value: 'outline', label: 'Outline', title: 'Rows that follow the shape of the tooth' }]
 /** Scan a grill was made from, while it still has its teeth. */
 export function scanOf(o: SceneObject | null): MeshObject | null {
   const s = o?.regions?.kind === 'shell' ? objectById(o.regions.source) : null
