@@ -48,13 +48,50 @@ def tooth_fronts(v, f, labels, scan_v, scan_labels, lean=0.1):
         out[near == t] = o
     facing = np.einsum("ij,ij->i", n, out)
     free = ~np.isin(labels, (INNER, CUT)) if labels is not None and labels.any() else np.ones(len(v), bool)
+    for t, o in zip(teeth, whole):                            # back teeth: the far cusp also looks forward, across the valley
+        at = np.flatnonzero(near == t)
+        if len(at):
+            free[at[_hidden(v[at], o, float(np.median(surf.length)))]] = False
     front = surf.smooth((free & (facing > lean)).astype(float), 3) > 0.5
-    return {int(t): _piece(f, front & free & (near == t)) for t in teeth if (front & free & (near == t)).sum() > 30}
+    return {int(t): _body(v, _piece(f, front & free & (near == t))) for t in teeth if (front & free & (near == t)).sum() > 30}
+
+
+def _hidden(v, out, edge):
+    """Points that have metal of the same tooth in front of them, looked at from `out`."""
+    side = np.cross(out, [0, 1.0, 0])
+    side /= max(np.linalg.norm(side), 1e-9)
+    step = max(0.2, 1.5 * edge)
+    q = np.stack([v @ side, v @ np.cross(side, out)], 1)
+    c = ((q - q.min(axis=0)) / step).astype(int) + 1
+    depth = np.full(c.max(axis=0) + 2, -np.inf)
+    np.maximum.at(depth, tuple(c.T), v @ out)
+    # the lowest of the neighbours, so that steep sides do not count as hidden behind themselves
+    return v @ out < ndimage.minimum_filter(depth, 3)[tuple(c.T)] - 0.5
 
 
 def _piece(f, chosen):
     sel = f[chosen[f].all(axis=1)]
     return largest_piece(sel) if len(sel) else sel
+
+
+def _body(v, f, neck=1.2):
+    """Leaves out what hangs on the area by a strip narrower than about twice `neck`, such as the way round to the far cusp."""
+    if not len(f):
+        return f
+    e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    e, count = np.unique(e, axis=0, return_counts=True)
+    used, rim = np.unique(f), np.unique(e[count == 1])
+    if not len(rim):
+        return f
+    core = np.zeros(len(v), bool)
+    core[used[cKDTree(v[rim]).query(v[used], workers=-1)[0] > neck]] = True
+    inner = f[core[f].all(axis=1)]
+    if not len(inner):
+        return f
+    part = topology.face_components(inner)
+    size = np.bincount(part)
+    far, who = cKDTree(v[inner].mean(axis=1)).query(v[f].mean(axis=1), workers=-1)
+    return largest_piece(f[(part[who] == size.argmax()) & (far < 2 * neck)])
 
 
 def around(v, f, labels, seed, fold=0.75, radius=30.0):
@@ -518,6 +555,22 @@ class Suitable:
         far = (ndimage.distance_transform_edt(ok) - ndimage.distance_transform_edt(~ok)) * self.step
         x = np.stack(np.meshgrid(*[np.arange(s) / self.k for s in self.chart.mask.shape], indexing="ij"))
         return ndimage.map_coordinates(far, x, order=1, mode="nearest") - 0.5 * self.step
+
+
+def carried(v, areas, sizes, gem, seat, metal, up=(0, 1, 0), enough=0.6):
+    """Index of the largest size that the wall carries over most of the areas; None when it carries none of them."""
+    share, room = np.zeros(len(sizes)), 0.0
+    for f in areas:
+        try:
+            chart = Chart(v, f, up)
+        except ChartError:
+            continue
+        area = chart.mask.sum() * chart.pitch ** 2
+        suit = Suitable(chart, metal, sizes, gem, seat, step=0.5)
+        share += area * np.array([suit.share(i) for i in range(len(sizes))])
+        room += area
+    ok = np.flatnonzero(share >= enough * room) if room else []
+    return int(ok[0]) if len(ok) else None
 
 
 def _snug(field, most=400):

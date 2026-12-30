@@ -1,14 +1,17 @@
 /** Settings for the dental tools: teeth, grill, surface curve and drawn cut. */
+import { backToShell, editGuide, findShellTeeth, guideOf } from '../core/ownShell'
+import { scanOf } from '../core/jewelry'
 import { useMemo, useState } from 'react'
 import {
   applyDrawnCut, applyStrip, applyTrim, borderToCurve, createGrill, curveLength, curvePoints, curveToTooth, editCurve, eraseTeeth, findDirection,
   findTeeth, mergeTeeth, pick, pickedTeeth, pickFront, renumber, setArch, setCurveTool, setCut, setFitLock, setShell, setTeeth, setToothNumber,
   smoothBorders, smoothCurve, teethOf,
 } from '../core/dental'
-import { DEFAULT_SHELL, labelColor, parseTooth, toothName, type ShellReport } from '../core/regions'
+import { DEFAULT_SHELL, labelColor, nameOf, parseTooth, toothName, type ShellReport } from '../core/regions'
 import { activeMesh, set, toast, useStore } from '../core/store'
-import { autoOrient } from '../core/actions'
-import { mm, Row, Section, Segmented, Slider, Toggle } from './controls'
+import { growShell } from '../core/jewelry'
+import { autoOrient, type MeshObject } from '../core/actions'
+import { mm, NumberField, Row, Section, Segmented, Slider, Toggle } from './controls'
 
 const useActive = () => {
   const objects = useStore((s) => s.objects), selection = useStore((s) => s.selection)
@@ -24,9 +27,9 @@ function ToothChips() {
   const list = [...r.teeth].sort((a, b) => place(a.fdi) - place(b.fdi))
   return (
     <div className="teeth" role="group" aria-label="Teeth">{list.map((x) => (
-      <button key={x.label} aria-pressed={picked.includes(x.label)} aria-label={`Tooth ${toothName(x.fdi, t.numbering)}`}
+      <button key={x.label} aria-pressed={picked.includes(x.label)} aria-label={`Tooth ${nameOf(x, t.numbering)}`}
         style={{ '--tooth': `rgb(${labelColor(x.label).map((c) => Math.round(c * 255)).join(' ')})` } as React.CSSProperties}
-        onClick={() => pick(o, picked.includes(x.label) ? picked.filter((l) => l !== x.label) : [...picked, x.label])}>{toothName(x.fdi, t.numbering)}</button>))}
+        onClick={() => pick(o, picked.includes(x.label) ? picked.filter((l) => l !== x.label) : [...picked, x.label])}>{nameOf(x, t.numbering)}</button>))}
     </div>
   )
 }
@@ -42,9 +45,12 @@ export function TeethPanel() {
   const o = useActive(), t = useStore((s) => s.teeth), busy = useStore((s) => !!s.job), r = teethOf(o), picked = pickedTeeth(o, t)
   const one = picked.length === 1 ? r!.teeth.find((x) => x.label === picked[0]) : null
   const isGrill = o?.regions?.kind === 'shell'
+  if (o && isGrill && (guideOf(o) || !scanOf(o))) return <OwnShell o={o} busy={busy} />
+  const guide = r?.guide
   return (
     <>
-      <Section id="teeth-find" title="Automatic detection">
+      {guide ? <Section id="guide" title="Teeth of your shell"><p className="hint">This is the outside of your shell, with a colour for each tooth. Split or paint below what is not right.</p>
+        <div className="buttons"><button className="primary" onClick={() => backToShell(o!)}>Done, back to the shell</button></div></Section> : <Section id="teeth-find" title="Automatic detection">
         {!o ? <p className="hint">Click the scan first.</p> : isGrill ? <p className="hint">This is a grill. Click the scan with the teeth.</p> : null}
         <Segmented label="Arch" value={r?.arch ?? t.arch} onChange={setArch} options={[{ value: 'upper', label: 'Upper teeth' }, { value: 'lower', label: 'Lower teeth' }]} />
         <Slider label="Sensitivity" unit="%" digits={0} min={0} max={100} value={t.sensitivity * 100} onChange={(v) => setTeeth({ sensitivity: v / 100 })}
@@ -54,7 +60,9 @@ export function TeethPanel() {
         <div className="buttons"><button className="primary" disabled={busy || !o || isGrill} onClick={() => void findTeeth()}>{r ? 'Find again' : 'Find teeth'}</button>
           {o && !r && !isGrill && <button disabled={busy} onClick={() => void autoOrient(o.id)}>Auto orient arch</button>}</div>
         {!r && <p className="hint">The biting edge must point up and the front teeth towards +Z, the front view. You can also paint teeth by hand.</p>}
-      </Section>
+        {o && !r && !isGrill && <><p className="hint">Is this a grill you made in another program? Then no scan or gum line is needed.</p>
+          <div className="buttons"><button disabled={busy} onClick={() => void findShellTeeth(o)}>This is my own shell</button></div></>}
+      </Section>}
       {o && !isGrill && <Section id="teeth-edit" title={r ? `${r.teeth.length} teeth` : 'Mark by hand'}>
         {r && <><ToothChips /><PickButtons /></>}
         <Segmented label="Tooth tool" value={t.tool} onChange={(tool) => setTeeth({ tool })} options={[
@@ -77,10 +85,28 @@ export function TeethPanel() {
           <Row label="Numbering"><select aria-label="Numbering" value={t.numbering} onChange={(e) => setTeeth({ numbering: e.target.value as 'fdi' })}>
             <option value="fdi">FDI (11 to 48)</option><option value="universal">Universal (1 to 32)</option></select></Row>
           <div className="buttons"><button onClick={renumber} title="Counts from the midline. Missing teeth are not noticed.">Number again</button>
-            <button className="primary" disabled={!picked.length} onClick={() => set({ mode: 'grill' })}>Build a grill</button></div>
+            {!guide && <button className="primary" disabled={!picked.length} onClick={() => set({ mode: 'grill' })}>Build a grill</button>}</div>
         </>}
       </Section>}
     </>
+  )
+}
+
+/** A shell from another program: its teeth, how many there are, and correcting them. */
+function OwnShell({ o, busy }: { o: MeshObject; busy: boolean }) {
+  const g = guideOf(o), r = teethOf(g), numbering = useStore((s) => s.teeth.numbering), [by, setBy] = useState(0.3)
+  return (
+    <Section id="own-shell" title="Teeth of your shell">
+      {!r ? <><p className="hint">Find the teeth on this shell, so that stones, the 2D chart and designs know them. No scan is needed.</p>
+        <div className="buttons"><button className="primary" disabled={busy} onClick={() => void findShellTeeth(o)}>Find the teeth</button></div></>
+        : <><p className="hint">{r.teeth.length} {r.teeth.length > 1 ? 'teeth' : 'tooth'}: {r.teeth.map((t) => nameOf(t, numbering)).join(', ')}, from left to right.</p>
+          <Row label="How many are there?"><NumberField label="Number of teeth" digits={0} min={1} max={16} value={r.teeth.length} onCommit={(n) => void findShellTeeth(o, n)} /></Row>
+          <div className="buttons"><button disabled={busy} onClick={() => editGuide(o)} title="Paint and split the teeth on a coloured copy">Correct by hand</button>
+            <button disabled={busy} onClick={() => void findShellTeeth(o)}>Find again</button></div>
+          <div className="buttons"><button className="primary" onClick={() => set({ mode: 'stones' })}>Go to Stones</button><button onClick={() => set({ mode: 'design' })}>Go to Design</button></div>
+          {!o.setting?.done && !o.design && <><Row label="Thicken the outside by"><NumberField label="Thicken by" unit="mm" min={0.05} max={1.5} value={by} onCommit={setBy} /></Row>
+            <div className="buttons"><button disabled={busy} onClick={() => void growShell(by)} title="For stones that need a thicker wall. The side that faces the teeth stays exactly as you made it">Thicken</button></div></>}</>}
+    </Section>
   )
 }
 

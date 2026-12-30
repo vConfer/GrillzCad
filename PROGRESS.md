@@ -101,6 +101,20 @@ Checked against known answers on a hollow ball with a 1 mm wall: frame width, op
 
 **0.6.1, grid layout:** level rows and straight columns as on a hand-set full-pave grill, now the standard layout, also chosen in the 2D chart. Each stone has a bead in all four corners. On the real scan: 214 stones, 162 of 1.3 mm, the smaller ones only at the ends of rows and columns. It holds fewer stones than the offset layout (243), because a square grid leaves more metal in the corners.
 
+## 0.7: your own shell from another program (done)
+
+| Area | Working |
+| --- | --- |
+| Import | *My own grill shell* or *A scan or another model*; clean-up without changing the shape; a wall for skins without thickness; right way up on request |
+| Teeth | Found on the shell itself, without scan or gum line; number of teeth can be typed; split, merge and paint on a coloured copy |
+| Tools | Automatic stones, 2D chart, designs, sculpting, fit lock, casting check and export work as on a grill made here |
+| Wall | *Thicken the outside* by a set amount or by what the stones need; the inside does not move |
+| Stones | On premolars the filling stays on the front and no longer runs round to the far cusp; a seat stops before the neighbouring tooth; a thin wall gets a smaller main size when one fits |
+
+Measured on a real two-tooth shell from Nomad Sculpt (173,000 triangles, 16.4 x 12.0 x 11.1 mm): both teeth found, largest change of the shape 0.07 mm. Its wall is 0.86 mm, too thin for flush 1.3 mm stones. Thickened by 0.4 mm to 1.25 mm it takes 84 stones and every seat leaves at least 0.3 mm.
+
+Limits: the way teeth are told apart needs a visible groove, a waist or a dip in the biting edge; a completely smooth bar counts as one tooth until you type the number. A solid block without room for teeth can be decorated, but the teeth have to be cut out of it before casting. Between two teeth that nearly touch, thickening adds less than elsewhere.
+
 ## Known limits
 
 - A grill with open faces is weaker than a closed one. The app measures frames and walls, but not strength.

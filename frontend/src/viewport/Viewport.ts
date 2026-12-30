@@ -8,7 +8,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { newId, transformObjects, worldBox, type MeshObject } from '../core/actions'
 import { curvePoints, editCurve, finishLabels, freeLabel, pick as pickTeeth, pickedTeeth, renumbered, splitTooth, teethOf } from '../core/dental'
-import { INNER, labelColor, labelSpots, toothName } from '../core/regions'
+import { INNER, labelColor, labelSpots, nameOf } from '../core/regions'
 import { currentFit, currentUndercut, FIT_COLORS, fitDirection, fitPair, fitTint, liftMatrix, undercutTint } from '../core/fit'
 import type { MeshData } from '../core/meshData'
 import { capTriangles, outlinesOf, planeOf } from '../core/section'
@@ -1129,8 +1129,8 @@ export class Viewport {
     if (!o?.mesh) return
     const old = teethOf(o), arch = old?.arch ?? get().teeth.arch, left = new Set(s.mesh.labels)
     const fresh = s.paint! > 0 && !old?.teeth.some((t) => t.label === s.paint)
-    const teeth = fresh ? renumbered(o, s.mesh.labels, arch) : (old?.teeth ?? []).filter((t) => left.has(t.label))
-    finishLabels(o, 'Paint teeth', r.vertices, r.before, r.after, { kind: 'teeth', arch, teeth }, fresh ? [s.paint!] : undefined)
+    const teeth = fresh && old?.guide ? [...old.teeth, { label: s.paint!, fdi: 0 }] : fresh ? renumbered(o, s.mesh.labels, arch) : (old?.teeth ?? []).filter((t) => left.has(t.label))
+    finishLabels(o, 'Paint teeth', r.vertices, r.before, r.after, { kind: 'teeth', arch, teeth, ...(old?.guide && { guide: true }) }, fresh ? [s.paint!] : undefined)
     if (fresh) set((x) => ({ teeth: { ...x.teeth, paint: 'tooth' } })) // the next stroke extends the new tooth
   }
 
@@ -1352,7 +1352,7 @@ export class Viewport {
   toothLabels(): { x: number; y: number; text: string; picked: boolean }[] {
     const s = get(), chosen = activeMesh(s), o = s.mode === 'design' ? scanOf(plainOf(chosen)) : chosen, r = teethOf(o)
     if (!o || !r || !(s.mode === 'teeth' || s.mode === 'grill' || s.mode === 'design') || !this.shown.get(chosen!.id)?.node.visible) return []
-    const m = new Matrix4().fromArray(o.matrix), only = s.mode === 'design' && chosen?.regions?.kind === 'shell' ? chosen.regions.covered : null, picked = only ? s.designTool.picked : pickedTeeth(o, s.teeth), forward = this.controls.forward()
+    const m = new Matrix4().fromArray(o.matrix), only = s.mode === 'design' && chosen?.regions?.kind === 'shell' ? chosen.regions.covered : null, picked = s.mode === 'design' ? s.designTool.picked : pickedTeeth(o, s.teeth), forward = this.controls.forward()
     return labelSpots(o.mesh).flatMap((spot) => {
       const t = r.teeth.find((x) => x.label === spot.label)
       if (!t || (only && !only.includes(t.label))) return []
@@ -1362,7 +1362,7 @@ export class Viewport {
       const rect = this.canvas.getBoundingClientRect(), ray = this.rayAt(rect.left + x, rect.top + y).clone()
       const far = at.distanceTo(ray.origin), hit = this.cast(o.mesh, ray.applyMatrix4(m.clone().invert()))
       if (hit && far - hit.point.applyMatrix4(m).distanceTo(this.raycaster.ray.origin) > 8) return [] // behind another tooth
-      return [{ x, y, text: toothName(t.fdi, s.teeth.numbering), picked: picked.includes(t.label) }]
+      return [{ x, y, text: nameOf(t, s.teeth.numbering), picked: picked.includes(t.label) }]
     })
   }
 

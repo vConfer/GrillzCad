@@ -48,6 +48,17 @@ A graphics card with WebGL 2 is needed, which every laptop of the last ten years
 6. Sculpt the outside. The fitting surface is locked until you unlock it there.
 7. **Curve** (`C`) draws a line that follows the surface, for raised borders, grooves and trimming. **Cut** (`K`) cuts a drawn shape through a closed solid.
 
+## Start with your own shell from Nomad Sculpt
+
+Model the shell in Nomad (hollow, with a wall, open towards the gum) and export it as STL, OBJ, PLY or GLB. No scan and no gum line are needed in the app.
+
+1. **Import** the file and leave *What is it?* on **My own grill shell**. Check the size in millimetres. *Turn it the right way up automatically* is there for shells that lie on their side.
+2. The app keeps your shape. It only repairs what a caster could not use: loose crumbs, small holes, parts that were pushed into each other without being joined, and tiny folds. The message says what was done, how many teeth were found, and how thick the wall is. A skin without thickness gets a wall on the inside.
+3. Press `T` to see the teeth. If the number is wrong, type the right one. **Correct by hand** shows a coloured copy on which you split, merge or paint teeth.
+4. Stones, the 2D chart, designs, sculpting, the casting check and export then work as on a grill made here.
+
+Flush stones need metal. A 1.3 mm stone takes a wall of about 1.2 mm, a 1 mm stone about 1 mm. When the wall is thinner, the *Metal check* under Stones offers **Thicken the outside**. The side that faces the teeth does not move, and neither does the edge at the gum, but the grill stands further out, so check the bite.
+
 ## Check the fit
 
 1. **Fit** (`J`): press *Check the fit*. The app picks the grill and its scan; both can be changed.

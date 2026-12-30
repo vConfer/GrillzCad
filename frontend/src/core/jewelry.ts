@@ -10,6 +10,7 @@ import { gapTo,
 import { createMesh } from './meshFactory'
 import type { MeshData } from './meshData'
 import type { Regions, ShellReport } from './regions'
+import { placedGuide } from './ownShell'
 import { activeMesh, commit, get, isLocked, isVisible, objectById, set, toast, useStore, type SceneObject, type StoneTool, type TextTool } from './store'
 
 export const setStoneTool = (v: Partial<StoneTool>) => set((s) => ({ stoneTool: { ...s.stoneTool, ...v } }))
@@ -88,6 +89,8 @@ export const PATTERNS: { value: StoneTool['pattern']; label: string; title: stri
   { value: 'rows', label: 'Rows', title: 'Each row is spread from edge to edge by itself' }, { value: 'outline', label: 'Outline', title: 'Rows that follow the shape of the tooth' }]
 /** Scan a grill was made from, while it still has its teeth. */
 export function scanOf(o: SceneObject | null): MeshObject | null {
+  const own = o && placedGuide(o)
+  if (own) return own
   const s = o?.regions?.kind === 'shell' ? objectById(o.regions.source) : null
   return s?.mesh && s.regions?.kind === 'teeth' && s.regions.teeth.length ? (s as MeshObject) : null
 }
@@ -104,14 +107,15 @@ export async function fillStones(spot?: V3) {
   if (area === 'curve') e.arrays.curve = curvePoints(o.mesh, curve!).slice()
   const old = settingOf(o)
   if (old.stones.length) e.arrays.stones = stoneRows(old.stones)
-  const r = await job('Placing stones', (c) => runOp<{ areas: number; empty: number; bare: number; covered: number }>('stone_fill', { ...e.meta,
+  const r = await job('Placing stones', (c) => runOp<{ areas: number; main: number; empty: number; bare: number; covered: number }>('stone_fill', { ...e.meta,
     params: { area, spot: spot ?? null, diameter: t.diameter, pattern: t.pattern, margin: t.margin, angle: t.angle, smallest: t.gaps ? Math.min(t.smallest, t.diameter) : null, thick: t.thick, gem: s.gem, seat: s.seat } }, e.arrays, c), [o])
   if (!r) return
   const fresh = toStones(r.arrays.stones as Float32Array, r.arrays.sizes as Float32Array), gone = new Set(r.arrays.gone as Uint32Array)
   editSetting(o, 'Fill with stones', { stones: [...old.stones.filter((_, i) => !gone.has(i)), ...fresh] })
   setStoneTool({ selected: [] })
-  const small = fresh.filter((x) => x.d < t.diameter - 0.005).length
-  toast('ok', `${fresh.length} stones placed${area === 'teeth' && r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}${small ? `, ${small} of them smaller than ${t.diameter.toFixed(2)} mm to close the gaps` : ''}.${
+  const main = r.meta.main, small = fresh.filter((x) => x.d < main - 0.005).length
+  toast('ok', `${fresh.length} stones placed${area === 'teeth' && r.meta.areas > 1 ? ` on ${r.meta.areas} teeth` : ''}${small ? `, ${small} of them smaller than ${main.toFixed(2)} mm to close the gaps` : ''}.${
+    main < t.diameter - 0.005 ? ` The wall is too thin for ${t.diameter.toFixed(2)} mm stones, so the layout uses ${main.toFixed(2)} mm.` : ''}${
     r.meta.empty ? ` ${r.meta.empty} teeth are too small for these sizes.` : ''}`)
 }
 export async function rowOnCurve() {
@@ -382,4 +386,22 @@ export async function thickenGrill(thickness: number) {
   update('Thicker grill', [o.id], { mesh: r.mesh, regions: { ...o.regions, report: r.report, settings: s }, setting: at })
   set((x) => ({ shell: { ...x.shell, thickness: s.thickness, connector: s.connector } }))
   toast('ok', `The grill is now ${thickness.toFixed(2)} mm thick. Check the bite: it stands ${(thickness - settings.thickness).toFixed(2)} mm further out.${at.stones.length ? ' The stones moved with it; fill again for even rows.' : ''}`)
+}
+
+/** Let the outside of a shell from another program grow; the side that faces the teeth stays as it was made. */
+export async function growShell(by: number) {
+  const o = metal()
+  if (!o || o.regions?.kind !== 'shell') return
+  if (o.design) return toast('info', 'Thicken the plain shell, then make the design again.')
+  const e = encode([o])
+  const r = await job('Thickening the outside', async (c) => {
+    const x = await runOp<{ wall: number; volume: number }>('shell_thicker', { ...e.meta, params: { by } }, e.arrays, c)
+    c.onProgress(1, 'Preparing the view')
+    return { ...x.meta, mesh: await meshAt(x.arrays, 0) }
+  }, [o])
+  if (!r) return
+  const st = settingOf(o), at = resnap(st, r.mesh), { beads } = get()
+  if (beads.auto) at.prongs = [...at.prongs.filter((p) => !p.auto), ...placeBeads(r.mesh, at.stones, get().seat, beads, newId)]
+  update('Thicker shell', [o.id], { mesh: r.mesh, setting: at })
+  toast('ok', `The wall is now mostly ${r.wall.toFixed(2)} mm thick. The inside did not move; the outside stands up to ${by.toFixed(2)} mm further out, so check the bite.${at.stones.length ? ' The stones moved with it; fill again for even rows.' : ''}`)
 }

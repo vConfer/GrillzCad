@@ -10,7 +10,7 @@ import { footing, gapTo, newStone, seatRadius, type Footing, type Stone, type V3
 import { clearOf, editSetting, scanOf, settingOf } from './jewelry'
 import type { MeshData } from './meshData'
 import { get, set, toast } from './store'
-import { toothName } from './regions'
+import { nameOf } from './regions'
 
 export type V2 = [number, number]
 /** One tooth on the sheet. Grids are stored column by column: index = i * nv + j for u number i and v number j. */
@@ -43,7 +43,7 @@ export async function openChart(o: MeshObject, more: V3[] = []) {
     for (let j = 0; j < inside.length; j += 7) if (inside[j]) { q.fromArray(p, j * 3).applyMatrix4(m); x += q.x; y += q.y; v += a.lo[1] + (j % nv) * a.step; k++ }
     const pts = a.outline.flat(), t = teeth.find((z) => z.label === a.key)
     const min: V2 = [Math.min(...pts.map((z) => z[0])), Math.min(...pts.map((z) => z[1]))], max: V2 = [Math.max(...pts.map((z) => z[0])), Math.max(...pts.map((z) => z[1]))]
-    return { x: x / k, area: { key: a.key, name: t ? toothName(t.fdi, s.teeth.numbering) : '', lo: a.lo, step: a.step, nu, nv, p, n: r.arrays[`n${i}`] as Float32Array, m: inside,
+    return { x: x / k, area: { key: a.key, name: t ? nameOf(t, s.teeth.numbering) : '', lo: a.lo, step: a.step, nu, nv, p, n: r.arrays[`n${i}`] as Float32Array, m: inside,
       outline: a.outline, at: [0, (y - v) / k] as V2, min, max } }
   }).sort((a, b) => a.x - b.x) // left to right as seen from the front
   let right = 0

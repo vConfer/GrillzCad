@@ -61,6 +61,10 @@ Each phase ends with working, tested tools. What is done and what is known to be
 - **2D chart** (`stone_chart`, `frontend/src/core/chart.ts`): the flat maps used for packing are sent to the interface as grids of surface points. The chart holds no stones of its own: places are looked up in the grid in both directions and snapped to the mesh, so 2D and 3D cannot drift apart.
 - **Designs** (`backend/geometry/designs.py`): numbers per tooth, stored with the object and made from the plain grill every time. Openings are outlined on the flat map and cut along the normals, only as deep as the wall is there. Their walls carry a label of their own, so stones keep off them.
 
+## Version 0.7: own shells (done)
+
+Johan models the shell in Nomad Sculpt; the app sets the stones. `backend/geometry/ownshell.py` makes one clean solid, finds the room for the teeth on a voxel grid (metal above and around, open below), labels the inside from it, and cuts the outside into teeth along the arch where folds, waists and dips are clearest. The result is a hidden light copy of the outside with a number per tooth, the guide. It takes the place of the scan for stones, chart and designs, and moves with the shell (`frontend/src/core/ownShell.ts`).
+
 ## Ideas for later
 
 Fancy stone shapes, sprue design, supports, thicker walls only where stones sit, code signing for the installer.

@@ -1,6 +1,7 @@
 /** Everything the user can do to the design. UI components and shortcuts call these. */
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { Cancelled, OpError, runOp, type ExportReport, type MeshReport } from './api'
+import { mapRegions, shellObjects, tellShell } from './ownShell'
 import { mapSetting } from './gems'
 import type { MaterialId } from './materials'
 import { applyMatrix, type MeshData } from './meshData'
@@ -129,13 +130,32 @@ export interface ImportOptions {
   /** remove loose parts under 2 % of the main surface */
   debris: boolean
   material: MaterialId
+  /** a grill made in another program, to be set with stones here */
+  shell?: boolean
 }
 
 export async function finishImport(p: PendingImport, o: ImportOptions) {
   set({ dialog: null })
+  let found: Parameters<typeof tellShell>[0] | null = null
   const done = await job(`Importing ${p.file}`, async (ctx) => {
     const scale = new Matrix4().makeScale(o.scale, o.scale, o.scale)
     let parts = p.parts.map((x) => ({ v: applyMatrix(scale, x.positions), f: x.index.slice() as Uint32Array }))
+    if (o.shell) {
+      // the pieces of a shell belong together: they become one solid
+      const v = new Float32Array(parts.reduce((n, x) => n + x.v.length, 0)), f = new Uint32Array(parts.reduce((n, x) => n + x.f.length, 0))
+      let nv = 0, nf = 0
+      for (const x of parts) { v.set(x.v, nv); for (let i = 0; i < x.f.length; i++) f[nf + i] = x.f[i] + nv / 3; nv += x.v.length; nf += x.f.length }
+      const old = o.place === 'aligned' && get().placement ? new Matrix4().fromArray(get().placement!) : null
+      const r = await shellObjects(v, f, uniqueName(p.file.replace(/\.[^.]+$/, '')), o.orient && !old, old, { material: o.material }, ctx)
+      if (o.place === 'centre') {
+        const back = new Matrix4().makeTranslation(-r.middle.x, -r.middle.y, -r.middle.z)
+        r.placement.premultiply(back)
+        for (const x of r.objects) x.matrix = back.clone().multiply(new Matrix4().fromArray(x.matrix)).toArray()
+      }
+      if (!get().placement) set({ placement: r.placement.toArray() })
+      found = r.meta
+      return r.objects
+    }
     if (o.repair || o.debris) {
       parts = await Promise.all(parts.map(async (x) => {
         const r = await runOp('repair', { objects: [{ name: p.file }], params: { min_part_percent: o.debris ? 2 : 0, fill_holes: o.repair, fix_normals: o.repair } }, { v0: x.v, f0: x.f }, ctx)
@@ -170,7 +190,8 @@ export async function finishImport(p: PendingImport, o: ImportOptions) {
     if (!get().placement) set({ placement: placement.toArray() })
     return out
   })
-  if (done) commit(`Import ${p.file}`, (all) => [...all, ...done], done.map((x) => x.id))
+  if (done) commit(`Import ${p.file}`, (all) => [...all, ...done], done.filter((x) => x.visible).map((x) => x.id))
+  if (done && found) tellShell(found)
 }
 
 // ---- creating objects ---------------------------------------------------------
@@ -293,7 +314,7 @@ export function transformObjects(label: string, ids: string[], delta: Matrix4) {
     const old = new Matrix4().fromArray(o.matrix), full = delta.clone().multiply(old)
     if (isRigid(delta)) return [o.id, { ...o, matrix: cleaned(full).toArray() }]
     const { rigid, local } = bake(full, old)
-    return [o.id, { ...o, matrix: rigid.toArray(), mesh: o.mesh.transformed(local), setting: mapSetting(o.setting, local) }]
+    return [o.id, { ...o, matrix: rigid.toArray(), mesh: o.mesh.transformed(local), setting: mapSetting(o.setting, local), regions: mapRegions(o.regions, local) }]
   }))
   commit(label, (all) => all.map((o) => next.get(o.id) ?? o))
 }
@@ -373,7 +394,7 @@ export async function mirrorSelected(axis: 0 | 1 | 2, plane: 'object' | 'world',
       const index = o.mesh.index.slice()
       for (let i = 0; i < index.length; i += 3) { const t = index[i]; index[i] = index[i + 1]; index[i + 1] = t }
       const mesh = await createMesh(applyMatrix(local, o.mesh.positions), index, o.mesh.mask.slice(), o.mesh.labels.slice())
-      out.push({ ...o, mesh, matrix: rigid.toArray(), regions: mirroredRegions(o.regions, axis), setting: mapSetting(o.setting, local), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
+      out.push({ ...o, mesh, matrix: rigid.toArray(), regions: mapRegions(mirroredRegions(o.regions, axis), local), setting: mapSetting(o.setting, local), ...(copy ? { id: newId(), name: uniqueName(`${o.name} mirrored`, [...get().objects, ...out]) } : {}) })
     }
     return out
   })
@@ -396,7 +417,7 @@ export async function centreOrigin(id: string) {
   const made = await job('Centring the origin', async () => {
     const [v, c] = centred(o.mesh.positions)
     const matrix = new Matrix4().fromArray(o.matrix).multiply(new Matrix4().makeTranslation(c.x, c.y, c.z)).toArray()
-    return { matrix, setting: mapSetting(o.setting, new Matrix4().makeTranslation(-c.x, -c.y, -c.z)), mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) }
+    return { matrix, regions: mapRegions(o.regions, new Matrix4().makeTranslation(-c.x, -c.y, -c.z)), setting: mapSetting(o.setting, new Matrix4().makeTranslation(-c.x, -c.y, -c.z)), mesh: await createMesh(v, o.mesh.index.slice(), o.mesh.mask.slice(), o.mesh.labels.slice()) }
   })
   if (made) update('Centre origin', [id], made)
 }
@@ -411,7 +432,7 @@ export async function autoOrient(id: string) {
   const centre = new Vector3().setFromMatrixPosition(full)
   full.setPosition(0, 0, 0)
   update('Auto orient', [id], {
-    matrix: new Matrix4().makeTranslation(centre.x, centre.y, centre.z).toArray(), mesh: o.mesh.transformed(full), setting: mapSetting(o.setting, full),
+    matrix: new Matrix4().makeTranslation(centre.x, centre.y, centre.z).toArray(), mesh: o.mesh.transformed(full), setting: mapSetting(o.setting, full), regions: mapRegions(o.regions, full),
   })
 }
 

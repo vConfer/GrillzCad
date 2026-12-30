@@ -4,7 +4,7 @@ import { runOp } from './api'
 import { encode, job, make, meshAt, newId, patch, uniqueName, type MeshObject } from './actions'
 import { footing, placeBeads, seatRadius, type V3 } from './gems'
 import { metal, scanOf, setStoneTool, fillStones } from './jewelry'
-import { labelSpots, toothName, type Regions } from './regions'
+import { labelSpots, nameOf, type Regions } from './regions'
 import { activeMesh, commit, get, objectById, set, toast, type SceneObject } from './store'
 
 export type Face = 'plain' | 'open' | 'shape' | 'bars' | 'texture'
@@ -50,7 +50,7 @@ export function teethUnder(o: MeshObject | null): { key: number; name: string }[
   if (!o) return []
   if (scan?.regions?.kind !== 'teeth') return Object.keys(t.of === o.id ? t.spots : {}).map((k) => ({ key: Number(k), name: k }))
   const covered = o.regions?.kind === 'shell' ? o.regions.covered : undefined, x = new Map(labelSpots(scan.mesh).map((s) => [s.label, new Vector3(...s.center).applyMatrix4(new Matrix4().fromArray(scan.matrix)).x]))
-  return scan.regions.teeth.filter((q) => !covered || covered.includes(q.label)).sort((a, b) => (x.get(a.label) ?? 0) - (x.get(b.label) ?? 0)).map((q) => ({ key: q.label, name: toothName(q.fdi, teeth.numbering) }))
+  return scan.regions.teeth.filter((q) => !covered || covered.includes(q.label)).sort((a, b) => (x.get(a.label) ?? 0) - (x.get(b.label) ?? 0)).map((q) => ({ key: q.label, name: nameOf(q, teeth.numbering) }))
 }
 /** Start from the design of the chosen grill, or from nothing. */
 export function loadDesign(o: SceneObject | null) {

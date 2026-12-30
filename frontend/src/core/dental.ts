@@ -40,12 +40,16 @@ function target(): MeshObject | null {
 
 /** Write new labels as one undoable step. `teeth` lists the teeth that exist afterwards. */
 export function writeLabels(id: string, label: string, next: Uint8Array, teeth: Tooth[], arch: Arch, selected?: number[]) {
-  const o = objectById(id) as MeshObject, mesh = o.mesh, before = mesh.labels
+  const o = objectById(id) as MeshObject, mesh = o.mesh, before = mesh.labels, r = teethOf(o)
+  if (r?.guide) {
+    const x = inOrder(o, next, r.teeth)
+    next = x.labels; teeth = x.teeth; selected = selected?.map((l) => x.to[l]).filter(Boolean)
+  }
   const changed: number[] = []
   for (let v = 0; v < next.length; v++) if (next[v] !== before[v]) changed.push(v)
   const vertices = Uint32Array.from(changed)
   const was = Uint8Array.from(vertices, (v) => before[v]), now = Uint8Array.from(vertices, (v) => next[v])
-  finishLabels(o, label, vertices, was, now, { kind: 'teeth', arch, teeth }, selected)
+  finishLabels(o, label, vertices, was, now, { kind: 'teeth', arch, teeth, ...(r?.guide && { guide: true }) }, selected)
 }
 
 /** Shared by the panel and the paint brush: the labels may already be written. */
@@ -63,8 +67,23 @@ export function finishLabels(o: MeshObject, label: string, vertices: Uint32Array
     undo: () => run(was, old, { of: oldPick.of, selected: oldPick.selected }), redo: () => run(now, regions, pickNow) })
 }
 
+/** The teeth of a shell are simply called 1, 2, 3 from left to right, so their labels follow that order. */
+function inOrder(o: MeshObject, labels: Uint8Array, known: Tooth[]) {
+  const at = centresOf(o, labels), mid = (Math.min(...at.map((c) => c.x)) + Math.max(...at.map((c) => c.x))) / 2, back = Math.min(...at.map((c) => c.z)) - 5
+  const to = new Uint8Array(256), seen = new Set<number>()
+  at.sort((a, b) => Math.atan2(a.x - mid, a.z - back) - Math.atan2(b.x - mid, b.z - back)).forEach((c, i) => { to[c.label] = i + 1 })
+  const teeth = at.map((c) => {
+    const fdi = known.find((t) => t.label === c.label)?.fdi ?? 0, fresh = fdi && !seen.has(fdi)
+    seen.add(fdi)
+    return { label: to[c.label], fdi: fresh ? fdi : 0 }
+  })
+  return { labels: labels.map((l) => to[l]), teeth, to }
+}
+
 /** Teeth numbered by their place on the arch. */
-export function renumbered(o: MeshObject, labels: Uint8Array, arch: Arch): Tooth[] {
+export const renumbered = (o: MeshObject, labels: Uint8Array, arch: Arch): Tooth[] => numberTeeth(centresOf(o, labels), arch)
+
+function centresOf(o: MeshObject, labels: Uint8Array) {
   const m = new Matrix4().fromArray(o.matrix), { positions: p } = o.mesh, sum = new Float64Array(256 * 4)
   for (let v = 0; v < labels.length; v++) {
     const k = labels[v] * 4
@@ -76,7 +95,7 @@ export function renumbered(o: MeshObject, labels: Uint8Array, arch: Arch): Tooth
     const n = sum[l * 4 + 3]
     if (n) { q.set(sum[l * 4] / n, sum[l * 4 + 1] / n, sum[l * 4 + 2] / n).applyMatrix4(m); c.push({ label: l, x: q.x, z: q.z }) }
   }
-  return numberTeeth(c, arch)
+  return c
 }
 
 export async function findTeeth() {

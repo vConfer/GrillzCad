@@ -6,7 +6,7 @@ import {
   bestDirection, checkFit, currentFit, currentUndercut, findFitSurface, FIT_COLORS, fitPair, isGrill, mapUndercuts, pathHolds, relieve, setFit,
   summarize, useDirection as applyDirection, BLUE, GREEN, RED, YELLOW, type FitResult,
 } from '../core/fit'
-import { labelSpots, toothName } from '../core/regions'
+import { labelSpots, nameOf } from '../core/regions'
 import { outlinesOf, planeOf, sectionArea, snapToOutline, type Outline2D } from '../core/section'
 import { isVisible, set, useStore, type FitTool, type SectionTool } from '../core/store'
 import { viewport } from '../viewport/instance'
@@ -176,7 +176,7 @@ export function SectionPanel() {
         {!some ? <p className="hint">Import or add something to cut.</p> : <>
           <Drawing items={lines} />
           {teeth.length > 0 && <div className="teeth" role="group" aria-label="Section through tooth">{[...teeth].sort((a, b) => place(a.fdi) - place(b.fdi)).filter((t) => spots.some((x) => x.label === t.label)).map((t) => (
-            <button key={t.label} className="plain" aria-label={`Section through tooth ${toothName(t.fdi, numbering)}`} onClick={() => toTooth(t.label)}>{toothName(t.fdi, numbering)}</button>))}</div>}
+            <button key={t.label} className="plain" aria-label={`Section through tooth ${nameOf(t, numbering)}`} onClick={() => toTooth(t.label)}>{nameOf(t, numbering)}</button>))}</div>}
           <Segmented label="Plane" value={s.kind} onChange={(kind) => patch({ kind })} options={[{ value: 'upright', label: 'Upright' }, { value: 'flat', label: 'Flat' }]} />
           <Slider label="Position" unit="mm" min={lo} max={hi} value={at} onChange={(v) => patch({ at: plane.origin.clone().addScaledVector(plane.normal, v - at).toArray() })} />
           {s.kind === 'upright' && <Slider label="Angle" unit="°" digits={1} min={0} max={180} value={s.angle} onChange={(angle) => patch({ angle })} />}

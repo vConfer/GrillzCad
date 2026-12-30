@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import {
   addFont, autoBeads, backToLayout, buildSetting, changeItem, changeProngs, changeStones, clearProngs, clearStones, currentCheck, fillStones, isLaidOut, loadFonts, loadLogo, misfits, PATTERNS,
   removeItem, removeProngs, removeStones, rowOnCurve, scanOf, selectedItem, setBeads, setGem, setSeat, setStoneTool, setStyle, setTextTool, settingOf, shapedOf, snapAll,
-  stonesAsObject, thickenGrill,
+  growShell, stonesAsObject, thickenGrill,
 } from '../core/jewelry'
 import { GEMS, girdleDepth, seatDepth, seatRadius, STYLES, type LetterMove, type Setting, type Style, type TextItem } from '../core/gems'
 import { activeMesh, set, useStore, type SceneObject } from '../core/store'
@@ -66,7 +66,7 @@ export function StonesPanel() {
         <Slider label="Between stones" unit="mm" min={0} max={1} value={seat.metal} onChange={(metal) => setSeat({ metal })} title="Smallest metal between two seats" />
         <Toggle label="Fill gaps with smaller stones" checked={t.gaps} onChange={(gaps) => setStoneTool({ gaps })} title="Where the chosen size does not fit, the largest smaller one goes in" />
         {t.gaps && <Slider label="Smallest stone" unit="mm" digits={1} min={0.5} max={Math.max(0.6, t.diameter)} value={Math.min(t.smallest, t.diameter)} onChange={(v) => setStoneTool({ smallest: Math.round(v * 10) / 10 })} />}
-        <Toggle label="Only sizes the metal can carry" checked={t.thick} onChange={(thick) => setStoneTool({ thick })} title="Uses a smaller stone where the seat would leave too little metal. When the chosen size fits almost nowhere it is placed anyway, with a warning" />
+        <Toggle label="Only sizes the metal can carry" checked={t.thick} onChange={(thick) => setStoneTool({ thick })} title="Uses a smaller stone where the seat would leave too little metal, and a smaller size for the whole layout when the wall is too thin for the chosen one. When no size fits, the chosen one is placed with a warning" />
         {t.pattern !== 'outline' && <Slider label="Turn the pattern" unit="°" digits={0} min={-90} max={90} value={t.angle} onChange={(angle) => setStoneTool({ angle })} />}
         <div className="buttons">
           {(t.area !== 'teeth' || withScan) && <button className="primary" disabled={!usable || busy} onClick={() => void fillStones()}>{t.area === 'teeth' ? 'Fill all teeth' : 'Fill'}</button>}
@@ -131,6 +131,7 @@ function CheckSection({ o, setting }: { o: SceneObject | null; setting: Setting 
   const shell = o?.regions?.kind === 'shell' ? o.regions : null
   const few = r.wall_typical === null || r.wall_needed === undefined || r.wall_needed <= r.wall_typical + 0.01
   const target = shell?.settings ? Math.ceil((shell.settings.thickness + r.missing) * 20 + 0.2) / 20 : 0
+  const more = Math.ceil(r.missing * 20 + 0.2) / 20
   return (
     <Section id="stone-check" title="Metal check">
       <Row label="Wall at the stones"><span className="value">{r.wall_typical === null ? 'solid' : `${mm(r.wall_typical)} mm`}</span></Row>
@@ -142,7 +143,8 @@ function CheckSection({ o, setting }: { o: SceneObject | null; setting: Setting 
         {few ? 'The metal is thinner at edges and grooves. Move these stones or leave them out.' : <>These stones need a wall of about {mm(r.wall_needed!)} mm; it is {mm(r.wall_typical!)} mm. Use smaller stones, raise the table, or a thicker grill.</>}
         <span className="notice-actions"><button onClick={() => which((i) => c.left[i] < seat.floor - 0.005)}>Select them</button>
           {few && <button onClick={() => removeStones(misfits(o!))}>Leave them out</button>}
-          {!few && shell?.settings && shell.covered && !o?.design && target > shell.settings.thickness && target <= 2.5 && <button disabled={busy} onClick={() => void thickenGrill(target)}>Rebuild grill at {mm(target)} mm</button>}</span>
+          {!few && shell?.settings && shell.covered && !o?.design && target > shell.settings.thickness && target <= 2.5 && <button disabled={busy} onClick={() => void thickenGrill(target)}>Rebuild grill at {mm(target)} mm</button>}
+          {!few && shell?.guide && !o?.design && more <= 1.5 && <button disabled={busy} onClick={() => void growShell(more)} title="The side that faces the teeth stays exactly as it is">Thicken the outside by {mm(more)} mm</button>}</span>
       </div> : <p className="hint">Every seat leaves at least {mm(seat.floor)} mm of metal.</p>}
       {r.close > 0 && <div className="notice">{r.overlap ? `${r.overlap} seats cut into each other.` : `${r.close} seats are closer together than ${mm(seat.metal)} mm.`}
         <span className="notice-actions"><button onClick={() => which((i) => c.between[i] < seat.metal - 0.02)}>Select them</button>

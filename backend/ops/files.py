@@ -1,7 +1,7 @@
 """Import and export."""
 import numpy as np
 
-from backend.geometry import meshio, orient, repair, topology
+from backend.geometry import meshio, orient, ownshell, repair, topology
 from backend.geometry.intersections import self_intersections, settle
 from backend.geometry.solid import apply_matrix
 from backend.ops import GeometryError, mesh_arrays, objects, op
@@ -38,6 +38,9 @@ def auto_orient(ctx, meta, arrays):
     _, m, v, f = objects(meta, arrays)[0]
     p = apply_matrix(m, v)
     r = orient.auto_orient(p, f)
+    if topology.analyze(p, f)["watertight"]:                       # a shell shows which side the teeth go in
+        turn, room = ownshell.way_up(p, f)
+        r = turn if room > 15 else r
     c = (p.min(axis=0) + p.max(axis=0)) / 2
     t = np.eye(4)
     t[:3, :3] = r

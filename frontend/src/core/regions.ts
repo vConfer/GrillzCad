@@ -10,8 +10,8 @@ export interface ShellReport {
   grip: number; pieces: number; bridges: number; teeth: number; watertight: boolean
 }
 export type Regions =
-  | { kind: 'teeth'; arch: Arch; teeth: Tooth[] }
-  | { kind: 'shell'; locked: boolean; report: ShellReport | null; source: string; settings: ShellSettings | null; direction: number[]; /** tooth labels it was built over */ covered?: number[] }
+  | { kind: 'teeth'; arch: Arch; teeth: Tooth[]; /** made from a shell of another program, see ownShell.ts */ guide?: boolean }
+  | { kind: 'shell'; locked: boolean; report: ShellReport | null; source: string; settings: ShellSettings | null; direction: number[]; /** tooth labels it was built over */ covered?: number[]; /** the teeth of a shell made elsewhere: the object, and where it lies in the shell's own coordinates */ guide?: { id: string; to: number[] } }
 
 export const INNER = 1
 export const MAX_LABEL = 250
@@ -44,6 +44,8 @@ export function fromUniversal(n: number) {
   return n <= 8 ? 10 + (9 - n) : n <= 16 ? 20 + (n - 8) : n <= 24 ? 30 + (25 - n) : 40 + (n - 24)
 }
 export const toothName = (fdi: number, how: Numbering) => (fdi ? String(how === 'fdi' ? fdi : universal(fdi)) : '?')
+/** Teeth without a number are called by their place, counted from the left as one looks at the front. */
+export const nameOf = (t: Tooth, how: Numbering) => (t.fdi ? toothName(t.fdi, how) : String(t.label))
 /** Read a typed number. Returns 0 when it is not a tooth. */
 export function parseTooth(text: string, how: Numbering) {
   const n = Number(text)

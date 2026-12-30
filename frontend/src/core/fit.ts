@@ -38,7 +38,7 @@ export function fitPair(s = get()): { grill: MeshObject | null; scan: MeshObject
   const active = activeMesh(s)
   const grill = by(s.fit.grill) ?? (isGrill(active) ? active : null) ?? meshes.filter(isGrill).at(-1) ?? null
   const source = grill?.regions?.kind === 'shell' ? by(grill.regions.source) : null
-  const others = meshes.filter((o) => o !== grill && !isGrill(o))
+  const others = meshes.filter((o) => o !== grill && !isGrill(o) && !(o.regions?.kind === 'teeth' && o.regions.guide))
   const scan = by(s.fit.scan) ?? source ?? others.find((o) => o.regions?.kind === 'teeth') ??
     others.reduce<MeshObject | null>((a, o) => (!a || o.mesh.triangleCount > a.mesh.triangleCount ? o : a), null)
   return { grill: grill === scan ? null : grill, scan }
@@ -117,7 +117,7 @@ export async function findFitSurface() {
   if (!r) return
   const labels = r.arrays.labels0 as Uint8Array, m = grill.mesh
   const mesh = await job('Finding the fitting surface', async () => meshAt({ v0: m.positions.slice(), f0: m.index.slice(), labels0: labels }, 0, m.mask.slice()))
-  const regions: Regions = { kind: 'shell', locked: true, report: null, settings: null, source: scan.id, direction: fitDirection() }
+  const regions: Regions = { kind: 'shell', locked: true, report: null, settings: null, source: scan.id, direction: fitDirection(), guide: grill.regions?.kind === 'shell' ? grill.regions.guide : undefined }
   if (mesh) update('Find fitting surface', [grill.id], { mesh, regions })
 }
 

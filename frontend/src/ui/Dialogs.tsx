@@ -41,7 +41,7 @@ function ImportDialog({ p }: { p: PendingImport }) {
   const guess = p.ext.startsWith('gl') && biggest < 1 ? 1000 : biggest < 0.3 ? 1000 : biggest < 4 ? 25.4 : 1
   const [scale, setScale] = useState(guess)
   const [o, setO] = useState<Omit<ImportOptions, 'scale'>>({
-    place: hasObjects && placement ? 'aligned' : 'centre', orient: false, repair: false,
+    shell: p.parts.every((x) => x.report.watertight) && biggest * guess < 90, place: hasObjects && placement ? 'aligned' : 'centre', orient: false, repair: false,
     debris: p.parts.some((x) => x.report.components > 1 && !x.report.watertight),
     material: p.parts.some((x) => !x.report.watertight) ? 'stone' : 'yellow' })
   const patch = (v: Partial<typeof o>) => setO({ ...o, ...v })
@@ -50,6 +50,10 @@ function ImportDialog({ p }: { p: PendingImport }) {
   const holes = sum((r) => r.holes), bad = sum((r) => r.nonmanifold_edges + r.flipped_edges), pieces = sum((r) => r.components)
   return (
     <Modal title={`Import ${p.file}`}>
+      <h4>What is it?</h4>
+      <Segmented label="Kind of object" value={o.shell ? 'shell' : 'scan'} onChange={(k) => patch(k === 'shell' ? { shell: true, material: 'yellow' } : { shell: false, material: p.parts.some((x) => !x.report.watertight) ? 'stone' : o.material })}
+        options={[{ value: 'shell', label: 'My own grill shell', title: 'Made in Nomad or another program' }, { value: 'scan', label: 'A scan or another model' }]} />
+      {o.shell && <p className="hint">Your shape stays as it is. The app finds the inside and the teeth, so that stones, the 2D chart and designs work without a scan or a gum line.</p>}
       <h4>Which unit was the file made in?</h4>
       <Segmented label="Unit" value={scale} onChange={setScale} options={UNITS} />
       <p className={`big-size ${big > 200 || big < 1.5 ? 'warn' : ''}`}>{real.map((x) => mm(x)).join(' × ')} mm</p>
@@ -68,9 +72,9 @@ function ImportDialog({ p }: { p: PendingImport }) {
         { value: 'centre', label: 'Centre it' },
         ...(placement ? [{ value: 'aligned' as const, label: 'Match first import', title: 'Files exported from the same scan stay lined up with each other' }] : []),
         { value: 'keep', label: 'Keep file position' }]} />
-      {o.place !== 'aligned' && <Toggle label="Lay the arch flat automatically" checked={o.orient} onChange={(orient) => patch({ orient })} />}
-      {pieces > p.parts.length && <Toggle label="Remove small loose pieces" checked={o.debris} onChange={(debris) => patch({ debris })} title="Pieces with less than 2 % of the surface of the largest one" />}
-      <Toggle label="Repair on import (closes all holes)" checked={o.repair} onChange={(repair) => patch({ repair })} />
+      {o.place !== 'aligned' && <Toggle label={o.shell ? 'Turn it the right way up automatically' : 'Lay the arch flat automatically'} checked={o.orient} onChange={(orient) => patch({ orient })} />}
+      {!o.shell && pieces > p.parts.length && <Toggle label="Remove small loose pieces" checked={o.debris} onChange={(debris) => patch({ debris })} title="Pieces with less than 2 % of the surface of the largest one" />}
+      {!o.shell && <Toggle label="Repair on import (closes all holes)" checked={o.repair} onChange={(repair) => patch({ repair })} />}
       <Row label="Show as"><select aria-label="Material" value={o.material} onChange={(e) => patch({ material: e.target.value as MaterialId })}>
         {Object.entries(MATERIALS).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}</select></Row>
       <footer><button onClick={close}>Cancel</button><button className="primary" autoFocus onClick={() => void finishImport(p, { ...o, scale })}>Import</button></footer>

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from backend.fonts import FontError, FontStore
 from backend.geometry import curves, jewelry, lettering, pave, solid, topology
@@ -125,6 +126,11 @@ def stone_fill(ctx, meta, arrays):
     v, f, labels, areas = _areas(objs, p, arrays)
     sizes = [d] + [round(float(x), 2) for x in np.arange(np.floor(d * 10 + 1e-6) / 10, smallest - 0.001, -0.1) if x < d - 0.02]
     metal = (jewelry.Metal(v, f, labels), jewelry.Metal(v, f, labels, 0.2)) if p.get("thick") else None
+    up = m[:3, :3].T @ [0, 1.0, 0]
+    if metal and len(sizes) > 1:                                          # a thin wall: the pattern itself in a size that it carries
+        ctx.progress(0.06, "Measuring the wall")
+        first = pave.carried(v, list(areas.values()), sizes, gem, seat, metal[1], up)
+        sizes = sizes[first or 0:]
     old = _rows(arrays, "stones")
     op_, on, od, ol = jewelry.axes(old)
     gone = np.zeros(len(old), bool)
@@ -135,7 +141,8 @@ def stone_fill(ctx, meta, arrays):
         for a in areas.values():
             inside[a.ravel()] = True
         gone = inside[f[face]].any(axis=1)
-    up = m[:3, :3].T @ [0, 1.0, 0]
+        if p.get("area") == "teeth" and p.get("spot") is None:            # whole teeth: also what a former fill left on their edges
+            gone |= cKDTree(v[inside]).query(op_)[0] < 1.0
     keep = np.flatnonzero(~gone)
     gp = list(op_[keep] - on[keep] * (np.array([seat.girdle_depth(x, gem) for x in od[keep]]) - ol[keep])[:, None]) if len(keep) else []
     gd = list(od[keep])
@@ -156,7 +163,7 @@ def stone_fill(ctx, meta, arrays):
     out = np.vstack(new) if new else np.zeros((0, 7))
     if not len(out):
         raise GeometryError(f"A {d:g} mm stone does not fit in this area with a {margin:g} mm rim.")
-    return {"areas": len(areas), "empty": tight, "bare": max(x["bare"] for x in looks), "covered": float(np.mean([x["covered"] for x in looks]))}, \
+    return {"areas": len(areas), "main": sizes[0], "empty": tight, "bare": max(x["bare"] for x in looks), "covered": float(np.mean([x["covered"] for x in looks]))}, \
         {"stones": out[:, :6].astype(np.float32), "sizes": out[:, 6].astype(np.float32), "gone": np.flatnonzero(gone).astype(np.uint32)}
 
 

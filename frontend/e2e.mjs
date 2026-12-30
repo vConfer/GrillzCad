@@ -1,7 +1,7 @@
 /**
  * End-to-end check of the built app in a real browser: backend, worker, WebGL and UI together.
  *   1. npm run build            2. python -m backend --no-browser --port 8799   (use a scratch GCAD_DATA_DIR)
- *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry|design|casting|photo]
+ *   3. node e2e.mjs [http://127.0.0.1:8799] [screenshot folder] [modeling|sculpting|dental|fit|jewelry|design|shell|casting|photo]
  * The parts are independent and can run at the same time.
  * Needs Playwright (npm i -D playwright && npx playwright install chromium).
  */
@@ -14,7 +14,7 @@ const url = process.argv[2] ?? 'http://127.0.0.1:8799', shots = process.argv[3]
 const runs = (part) => !process.argv[4] || process.argv[4] === part
 if (shots) mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-const page = await browser.newPage({ viewport: ['sculpting', 'photo'].includes(process.argv[4]) ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry', 'design', 'casting'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+const page = await browser.newPage({ viewport: ['sculpting', 'photo'].includes(process.argv[4]) ? { width: 960, height: 640 } : ['dental', 'fit', 'jewelry', 'design', 'shell', 'casting'].includes(process.argv[4]) ? { width: 1240, height: 720 } : { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 const problems = []
 page.setDefaultTimeout(12_000)
 page.on('pageerror', (e) => problems.push(String(e)))
@@ -767,6 +767,108 @@ try {
     await btn(/^Tooth 41: Heart and fang/).waitFor()
     await press('Plain grill')
     await btn('Make the design').waitFor()
+  })
+  }
+  if (runs('shell')) {
+  const press = async (name) => { await btn(name).click(); await idle() }
+  const radio = (name) => page.getByRole('radio', { name, exact: true }).first().click()
+  const total = async () => (await page.locator('.row', { hasText: 'Total' }).count()) ? row('Total') : 0
+  const save = async () => {
+    await page.keyboard.press('Control+e')
+    await page.getByRole('radio', { name: /Selected/ }).click()
+    await page.locator('dialog button.primary').click()
+    await idle()
+    const [d] = await Promise.all([page.waitForEvent('download'), page.locator('dialog button.primary').click()])
+    return readFileSync(await d.path())
+  }
+  let data
+  await step('a shell made elsewhere', async () => {
+    if (await page.locator('.item').count()) await btn('New').click()
+    await btn('Try the sample arch').click()
+    await idle()
+    await page.keyboard.press('t')
+    await radio('Lower teeth')
+    await press('Find teeth')
+    await press('Front six')
+    await press('Build a grill')
+    await setField('Wall thickness value', 0.9)
+    await btn('Detail').click()
+    await setField('Detail value', 0.2)
+    await press('Create grill')
+    await select('Grill')
+    data = await save()
+    await btn('New').click()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.item').count(), 0)
+  })
+  await step('it is imported as a shell, with its teeth', async () => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+i')])
+    await chooser.setFiles({ name: 'nomad.stl', mimeType: 'model/stl', buffer: data })
+    await page.getByText('What is it?').waitFor({ timeout: 30_000 })
+    await page.getByRole('radio', { name: 'My own grill shell' }).and(page.locator('[aria-checked=true], :checked')).waitFor()
+    await page.locator('dialog button.primary').click()
+    await idle()
+    await page.keyboard.press('t')
+    await page.getByText('6 teeth: 1, 2, 3, 4, 5, 6').waitFor()
+    await shot('sh1-teeth')
+  })
+  let inside
+  await step('the outside gets thicker, and back with undo', async () => {
+    const before = await volume()
+    await setField('Thicken by', 0.35)
+    await press('Thicken')
+    inside = await volume()
+    assert.ok(inside > before * 1.2, `${before} -> ${inside}`)
+    await page.keyboard.press('Control+z')
+    near(await volume(), before, 0.1, 'volume after undo')
+    await page.keyboard.press('Control+Shift+z')
+    near(await volume(), inside, 0.1, 'volume after redo')
+  })
+  await step('stones on all teeth, wherever the shell stands', async () => {
+    await setField('Centre X', 12)
+    await setField('Rotation Y', 20)
+    await page.keyboard.press('d')
+    await press('Fill all teeth')
+    await page.locator('.toast', { hasText: 'on 6 teeth' }).first().waitFor()
+    const n = await total()
+    assert.ok(n > 60, `${n} stones`)
+    await press('Edit on a 2D chart')
+    await page.waitForTimeout(500)
+    const [d] = await Promise.all([page.waitForEvent('download'), btn('Save the chart').click()])
+    assert.equal([...readFileSync(await d.path(), 'utf8').matchAll(/<path d=/g)].length >= 6, true)
+    await btn('Close the chart').click()
+    await page.locator('.row', { hasText: 'Least metal under a seat' }).waitFor({ timeout: 60_000 })
+    await shot('sh2-stones')
+    await press('Build into the metal')
+    assert.equal(await row('Pieces'), 1)
+    assert.ok((await save()).length > 100_000)
+    await page.keyboard.press('Control+z')
+    await page.waitForTimeout(300)
+  })
+  await step('the teeth are corrected by hand and by number', async () => {
+    await select('nomad')
+    await page.keyboard.press('d')
+    await press('Remove all')
+    await page.keyboard.press('t')
+    await btn('Correct by hand').click()
+    await page.getByText('with a colour for each tooth').waitFor()
+    await btn('Tooth 1').click()
+    await btn('Tooth 2').click({ modifiers: ['Shift'] })
+    await press('Merge picked')
+    await shot('sh3-guide')
+    await btn('Done, back to the shell').click()
+    await page.getByText('5 teeth: 1, 2, 3, 4, 5').waitFor()
+    await setField('Number of teeth', 6)
+    await page.getByText('6 teeth: 1, 2, 3, 4, 5, 6').waitFor()
+  })
+  await step('a design on one tooth', async () => {
+    const before = await volume()
+    await press('Go to Design')
+    await shot('sh4-design')
+    await btn(/^Tooth 3: Plain/).click()
+    await btn('Open face').click()
+    await press('Make the design')
+    assert.ok(await volume() < before - 2, `${before} -> ${await volume()}`)
   })
   }
   if (runs('casting')) {

@@ -147,9 +147,12 @@ def build(v, f, stones, prongs, letters, gem, seat, prong_shape, labels=None, na
         if seat.hole > 0:
             metal = metal or Metal(v, f, labels, 0.1)
             back = _to_far_side(metal, p[i], n[i], seat.hole / 2) + 0.3
-        key = (round(d[i], 4), round(depth, 4), round(back, 1))
+        metal = metal or Metal(v, f, labels, 0.1)
+        over = max(1.5, 1.2 * d[i])
+        over = round(min(over, max(0.05, 0.5 * _to_facing(metal, p[i], n[i], seat.radius(d[i]) + 0.1, over + 0.5))), 2)
+        key = (round(d[i], 4), round(depth, 4), round(back, 1), over)
         if key not in cache:
-            cache[key] = seat.cutter(d[i], gem, depth, over=max(1.5, 1.2 * d[i]), back=back)
+            cache[key] = seat.cutter(d[i], gem, depth, over=over, back=back)
         cuts.append(cache[key].transform(gems.frame(p[i] - n[i] * depth, n[i])))
     progress(0.5, "Cutting")
     if cuts:
@@ -167,6 +170,16 @@ def build(v, f, stones, prongs, letters, gem, seat, prong_shape, labels=None, na
     nv, _ = settle(nv, nf)
     return nv, nf, {"volume_before": before, "volume": body.volume(), "pieces": len(keep), "crumbs": len(crumbs),
                     "pieces_before": len(base.decompose())}
+
+
+def _to_facing(metal, p, n, r, reach):
+    """Room above a stone up to metal that faces it, such as the next tooth across a groove; the drill stops before it."""
+    k = metal.near(p, reach + r)
+    k = k[metal.n[k] @ n < -0.1]
+    q = metal.p[k] - p
+    z = q @ n
+    ok = (np.linalg.norm(q - z[:, None] * n, axis=1) < r) & (z > 0.02) & (z < reach)
+    return float(z[ok].min()) if ok.any() else np.inf
 
 
 def _to_far_side(metal, p, n, r):
