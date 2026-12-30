@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 outputs/
 outputs_*/
+node_modules/
+frontend/dist/
+.pytest_cache/
+/dist/
+/build/
